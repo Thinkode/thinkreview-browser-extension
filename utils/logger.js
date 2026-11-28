@@ -2,7 +2,7 @@
 // Shared logging utility that integrates with Honeybadger
 // Note: User action events are tracked separately via trackUserAction in analytics-service.js
 
-import { reportError, reportMessage, isInitialized } from './honeybadger-service.js';
+import { reportError, reportMessage, isInitialized, redactSensitiveText } from './honeybadger-service.js';
 
 // Debug toggle: set to false to disable console logs in production
 const DEBUG = false;
@@ -56,9 +56,13 @@ function getCallingFilename() {
  * @param {Array} args - Log arguments
  * @returns {string} Formatted message
  */
-function formatMessage(args) {
+export function formatMessage(args) {
   return args.map(arg => {
-    if (typeof arg === 'object') {
+    // JSON.stringify(new Error('x')) is "{}", which hid every error reason in Honeybadger.
+    if (arg instanceof Error) {
+      return `${arg.name || 'Error'}: ${arg.message}`;
+    }
+    if (typeof arg === 'object' && arg !== null) {
       try {
         return JSON.stringify(arg);
       } catch (e) {
@@ -67,6 +71,21 @@ function formatMessage(args) {
     }
     return String(arg);
   }).join(' ');
+}
+
+/**
+ * Name, message and stack of the first Error in the log arguments, for Honeybadger context.
+ * @param {Array} args - Log arguments
+ * @returns {{ error_name?: string, error_message?: string, error_stack?: string }}
+ */
+export function errorDetails(args) {
+  const error = args.find((arg) => arg instanceof Error);
+  if (!error) return {};
+  return {
+    error_name: error.name,
+    error_message: redactSensitiveText(error.message),
+    error_stack: redactSensitiveText(error.stack?.substring(0, 1000) || '') // Truncate stack
+  };
 }
 
 /**
@@ -105,7 +124,8 @@ export function dbgWarn(...args) {
   if (isInitialized()) {
     reportMessage(message, {
       component: componentName,
-      level: 'warning'
+      level: 'warning',
+      ...errorDetails(args)
     });
   }
   
@@ -128,15 +148,9 @@ export function dbgError(...args) {
   
   const message = formatMessage(args);
   
-  // Include error details if available
-  const errorData = {};
-  let errorObject = null;
-  if (args[0] instanceof Error) {
-    errorObject = args[0];
-    errorData.error_name = errorObject.name;
-    errorData.error_message = errorObject.message;
-    errorData.error_stack = errorObject.stack?.substring(0, 1000); // Truncate stack
-  }
+  // Include error details if available (the Error may follow a text label)
+  const errorObject = args.find((arg) => arg instanceof Error) || null;
+  const errorData = errorDetails(args);
   
   // Report to Honeybadger if initialized
   if (isInitialized()) {

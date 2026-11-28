@@ -196,6 +196,14 @@ async function loadSharedContext() {
   const platform = inferPlatformFromLocation();
   if (platform) shared.platform = platform;
 
+  // GA4's App version stays "(not set)" for Measurement Protocol events, so send it as a param.
+  try {
+    const version = chrome.runtime.getManifest?.().version;
+    if (version) shared.extension_version = version;
+  } catch {
+    // ignore
+  }
+
   sharedContextCache = { at: now, value: shared };
   return shared;
 }

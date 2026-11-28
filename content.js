@@ -72,14 +72,45 @@ function analyticsPatchSizeBytes(patchSize, fallbackContent) {
   return typeof fallbackContent === 'string' ? fallbackContent.length : 0;
 }
 
-function classifyReviewError(error) {
-  const msg = String(error?.message || '');
-  if (msg.includes('patchContent') || msg.includes('no code changes')) return 'no_code_changes';
-  if (msg.includes('Azure DevOps token')) return 'azure_token';
-  if (msg.includes('Integrations') || msg.includes('GIT_TOOLS') || msg.includes('Git credentials')) return 'azure_token';
-  if (msg.includes('HTTP')) return 'http_error';
-  if (msg.includes('Not a Merge request') || msg.includes('Not a Pull request')) return 'not_pr_page';
-  return 'unknown';
+/**
+ * Error with a known GA4 error_type. utils/review-failure.js reads these fields
+ * (content.js is a classic script, so it cannot import createReviewError).
+ */
+function reviewError(errorType, message, httpStatus) {
+  const error = new Error(message);
+  error.reviewErrorType = errorType;
+  if (Number.isFinite(httpStatus)) error.httpStatus = httpStatus;
+  return error;
+}
+
+/**
+ * Sends review_failed to GA4 and, for unexpected errors, a redacted notice to Honeybadger.
+ * error_type and stage say why and where the review stopped.
+ */
+async function trackReviewFailure(error, details) {
+  let errorType = details.errorType || 'unknown';
+  try {
+    const failureModule = await import(chrome.runtime.getURL('utils/review-failure.js'));
+    if (!details.errorType) errorType = failureModule.classifyReviewError(error);
+    failureModule.reportReviewFailure(error, {
+      stage: details.stage,
+      platform: details.platform,
+      errorType,
+      trigger: details.trigger,
+      reviewMode: details.reviewMode
+    });
+  } catch (_) {
+    // Reporting must never change what the user sees
+  }
+  trackAnalytics('review_failed', {
+    context: 'code_review',
+    trigger: details.trigger,
+    error_type: errorType,
+    stage: details.stage,
+    platform: details.platform || 'unknown',
+    review_mode: details.reviewMode,
+    duration_ms: details.durationMs
+  });
 }
 
 let lastPrPageDetectedKey = null;
@@ -2126,6 +2157,9 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   
   const reviewStartedAt = Date.now();
   const reviewTrigger = isAutoTriggered ? 'auto' : 'manual';
+  // Where a failure happened, for review_failed (see REVIEW_STAGES in utils/review-failure.js)
+  let reviewStage = 'setup';
+  let reviewMode = 'patch';
 
   try {
     // Check if the user is logged in first
@@ -2146,6 +2180,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     showIntegratedReviewLoadingUI();
 
     // Determine platform and get code changes
+    reviewStage = 'patch_fetch';
     let codeContent = '';
     let reviewId = null;
     let useUrlReview = false;
@@ -2153,9 +2188,18 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     if (platformDetector && platformDetector.isOnGitLabMRPage()) {
       // GitLab: fetch patch file
       const patchUrl = getPatchUrl();
-      const response = await fetch(patchUrl, { credentials: 'include' });
+      let response;
+      try {
+        response = await fetch(patchUrl, { credentials: 'include' });
+      } catch (fetchError) {
+        throw reviewError('patch_fetch', fetchError?.message || 'Failed to fetch');
+      }
       if (!response.ok) {
-        throw new Error(`Not a Merge request page or there are no code changes yet in this MR- if you think this is a bug, please report it here: https://thinkreview.dev/bug-report`);
+        throw reviewError(
+          'patch_fetch',
+          `Not a Merge request page or there are no code changes yet in this MR- if you think this is a bug, please report it here: https://thinkreview.dev/bug-report`,
+          response.status
+        );
       }
       codeContent = await response.text();
       reviewId = getMergeRequestId();
@@ -2173,7 +2217,10 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       });
       
       if (!bgResponse || !bgResponse.success) {
-        throw new Error(bgResponse?.error || `Not a Pull request page or there are no code changes yet in this PR- if you think this is a bug, please report it here: https://thinkreview.dev/bug-report`);
+        throw reviewError(
+          bgResponse ? 'patch_fetch' : 'background_no_response',
+          bgResponse?.error || `Not a Pull request page or there are no code changes yet in this PR- if you think this is a bug, please report it here: https://thinkreview.dev/bug-report`
+        );
       }
       
       codeContent = bgResponse.content;
@@ -2194,6 +2241,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       if (isAzureServices && aiProvider === 'cloud' && !hasExtensionPat) {
         dbgLog('Azure DevOps Services: using reviewUrlCode (portal Integrations)');
         useUrlReview = true;
+        reviewMode = 'url';
         codeContent = '';
       } else {
         dbgLog('Starting Azure DevOps code fetch with extension PAT');
@@ -2239,7 +2287,10 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
               return;
             }
 
-            throw new Error(azureResponse?.error || 'Failed to fetch Azure DevOps changes');
+            throw reviewError(
+              azureResponse ? 'patch_fetch' : 'background_no_response',
+              azureResponse?.error || 'Failed to fetch Azure DevOps changes'
+            );
           }
 
           codeContent = azureResponse.content;
@@ -2268,6 +2319,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       if (isBitbucketCloud && aiProvider === 'cloud' && !hasExtensionToken) {
         dbgLog('Bitbucket Cloud: using reviewUrlCode (portal Integrations)');
         useUrlReview = true;
+        reviewMode = 'url';
         codeContent = '';
       } else {
         // Bitbucket: fetch patch via background script to avoid page CSP blocking connect-src
@@ -2290,14 +2342,19 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             }
             return;
           }
-          throw new Error(bgResponse?.error || `Not a pull request page or there are no code changes yet in this PR. If you think this is a bug, please report it here: https://thinkreview.dev/bug-report`);
+          throw reviewError(
+            bgResponse ? 'patch_fetch' : 'background_no_response',
+            bgResponse?.error || `Not a pull request page or there are no code changes yet in this PR. If you think this is a bug, please report it here: https://thinkreview.dev/bug-report`
+          );
         }
         codeContent = bgResponse.content;
         reviewId = prInfo?.prId || reviewId;
       }
     } else {
-      throw new Error('Unsupported platform');
+      throw reviewError('unsupported_platform', 'Unsupported platform');
     }
+
+    reviewStage = 'prepare';
 
     // In-panel loader already shown after login; keep UI through filter + cloud call.
 
@@ -2380,6 +2437,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       patch_size: typeof filteredCodeContent === 'string' ? filteredCodeContent.length : 0,
       force_regenerate: forceRegenerate ? 1 : 0
     });
+    reviewStage = 'review';
     if (isAutoTriggered) {
       trackAnalytics('auto_start_review_triggered', {
         context: 'auto_review',
@@ -2501,11 +2559,14 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         : 'The AI generated a response that could not be parsed. Please try regenerating the review or report this issue at https://thinkreview.dev/bug-report';
       await showIntegratedReviewError(errorMessage);
       if (sessionAtStart === reviewSessionId) {
-        trackAnalytics('review_failed', {
-          context: 'code_review',
+        // Fixed message: the parser's message can quote part of the AI response.
+        trackReviewFailure(new Error('AI response could not be parsed'), {
+          errorType: 'parse_error',
+          stage: reviewStage,
+          platform,
           trigger: reviewTrigger,
-          error_type: 'parse_error',
-          duration_ms: Date.now() - reviewStartedAt
+          reviewMode,
+          durationMs: Date.now() - reviewStartedAt
         });
       }
       return;
@@ -2626,8 +2687,10 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       }
     }
   } catch (error) {
-    dbgWarn('Error during code review:', error);
-    
+    // Honeybadger gets a structured, redacted notice from trackReviewFailure below.
+    dbgLog('Error during code review:', error);
+    const failurePlatform = getCurrentPlatform() || 'unknown';
+
     // Parse error message to provide user-friendly messages
     const noCodeChangesMessage = 'There are no code changes yet in this merge request. If you think this is a bug, please report it here: https://thinkreview.dev/bug-report';
     let userFriendlyMessage = error.message || 'Failed to complete code review';
@@ -2638,11 +2701,13 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     if (azureAuthError) {
       await showAzureGitAuthErrorUi(stopEnhancedLoader, error.message, 'unauthorized');
       if (sessionAtStart === reviewSessionId) {
-        trackAnalytics('review_failed', {
-          context: 'code_review',
-          trigger: isAutoTriggered ? 'auto' : 'manual',
-          error_type: 'azure_token',
-          duration_ms: Date.now() - reviewStartedAt
+        trackReviewFailure(error, {
+          errorType: 'azure_token',
+          stage: reviewStage,
+          platform: failurePlatform,
+          trigger: reviewTrigger,
+          reviewMode,
+          durationMs: Date.now() - reviewStartedAt
         });
       }
       return;
@@ -2668,11 +2733,12 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     
     await showIntegratedReviewError(userFriendlyMessage);
     if (sessionAtStart === reviewSessionId) {
-      trackAnalytics('review_failed', {
-        context: 'code_review',
-        trigger: isAutoTriggered ? 'auto' : 'manual',
-        error_type: classifyReviewError(error),
-        duration_ms: Date.now() - reviewStartedAt
+      trackReviewFailure(error, {
+        stage: reviewStage,
+        platform: failurePlatform,
+        trigger: reviewTrigger,
+        reviewMode,
+        durationMs: Date.now() - reviewStartedAt
       });
     }
   } finally {
