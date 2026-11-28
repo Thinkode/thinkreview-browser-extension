@@ -27,6 +27,62 @@ function isContentScriptContext() {
          !window.location.href.startsWith('moz-extension://');
 }
 
+const PUBLIC_HOSTS = [
+  { platform: 'github', test: (host) => host === 'github.com' },
+  { platform: 'gitlab', test: (host) => host === 'gitlab.com' },
+  { platform: 'bitbucket', test: (host) => host === 'bitbucket.org' },
+  { platform: 'azure', test: (host) => host === 'dev.azure.com' || host.endsWith('.visualstudio.com') },
+];
+
+/**
+ * Removes URL paths, query strings and email addresses from free text, keeping the host.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function redactSensitiveText(text) {
+  return String(text ?? '')
+    .replace(/\bhttps?:\/\/([^\s/"'<>?#]+)[^\s"'<>)]*/gi, (_, host) => `https://${host}/…`)
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]');
+}
+
+/**
+ * Page details that are safe to send: the origin of a public host, or a placeholder
+ * for self-hosted servers (their host names identify the customer).
+ * @param {string} [href]
+ * @returns {{ url: string, pagePlatform: string }}
+ */
+export function safePageDetails(href) {
+  try {
+    const url = new URL(href);
+    if (url.protocol === 'chrome-extension:' || url.protocol === 'moz-extension:') {
+      return { url: `${url.protocol}//extension`, pagePlatform: 'extension' };
+    }
+    const host = url.hostname.toLowerCase();
+    const match = PUBLIC_HOSTS.find((entry) => entry.test(host));
+    if (match) return { url: url.origin, pagePlatform: match.platform };
+    return { url: 'https://self-hosted.invalid', pagePlatform: 'self_hosted' };
+  } catch (_) {
+    return { url: '', pagePlatform: 'unknown' };
+  }
+}
+
+/**
+ * Runs before every notice, including uncaught errors. By default the SDK sends the full
+ * page URL and referrer, which name private repositories and pull requests.
+ */
+export function sanitizeNotice(notice) {
+  try {
+    const href = notice.url || (typeof location !== 'undefined' ? location.href : '');
+    const { url, pagePlatform } = safePageDetails(href);
+    notice.url = url;
+    notice.cgiData = { ...(notice.cgiData || {}), HTTP_REFERER: '[FILTERED]' };
+    notice.message = redactSensitiveText(notice.message);
+    notice.context = { page_platform: pagePlatform, ...(notice.context || {}) };
+  } catch (_) {
+    // Never block a notice because of sanitizing
+  }
+}
+
 /**
  * Safe configure + setContext helper; never throws.
  */
@@ -37,7 +93,13 @@ function safeConfigure(hb, apiKey, revision) {
       apiKey,
       environment: 'production',
       revision: revision || '',
+      // Breadcrumbs record page navigation, request URLs and clicked text on PR pages.
+      breadcrumbsEnabled: false,
     });
+    if (!hb.__thinkreviewSanitizer && typeof hb.beforeNotify === 'function') {
+      hb.beforeNotify(sanitizeNotice);
+      hb.__thinkreviewSanitizer = true;
+    }
     return true;
   } catch (_) {
     return false;
@@ -186,6 +248,25 @@ export function reportMessage(message, context = {}) {
 }
 
 /**
+ * Report an error with Honeybadger notice options (context, tags, fingerprint, component, action).
+ * @param {Error} error
+ * @param {{ context?: Object, tags?: string[], fingerprint?: string, component?: string, action?: string }} options
+ * @returns {boolean} whether the notice was handed to Honeybadger
+ */
+export function notifyWithDetails(error, options = {}) {
+  if (!honeybadgerInitialized || !Honeybadger) {
+    return false;
+  }
+
+  try {
+    Honeybadger.notify(error, options);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
  * Check if Honeybadger is initialized
  * @returns {boolean}
  */
@@ -202,6 +283,7 @@ export const HoneybadgerService = {
   initHoneybadger,
   reportError,
   reportMessage,
+  notifyWithDetails,
   isInitialized
 };
 

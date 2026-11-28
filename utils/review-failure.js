@@ -1,0 +1,149 @@
+// review-failure.js
+// Classifies code review failures for GA4 and reports unexpected ones to Honeybadger.
+// Nothing here sends page URLs, repository paths, code or email addresses.
+
+import { notifyWithDetails, redactSensitiveText } from './honeybadger-service.js';
+
+/**
+ * Where a review failed. Every stage except 'review' happens before review_started fires.
+ *  - 'setup':       before the patch fetch (login check, loading UI)
+ *  - 'patch_fetch': reading the diff from GitHub/GitLab/Bitbucket/Azure DevOps
+ *  - 'prepare':     after the patch fetch, before the review request
+ *  - 'review':      the review request and rendering the result
+ */
+export const REVIEW_STAGES = Object.freeze({
+  SETUP: 'setup',
+  PATCH_FETCH: 'patch_fetch',
+  PREPARE: 'prepare',
+  REVIEW: 'review',
+});
+
+// User or page state the panel already explains. These go to GA4 only, not Honeybadger.
+const EXPECTED_ERROR_TYPES = new Set([
+  'no_code_changes',
+  'not_pr_page',
+  'azure_token',
+  'git_credentials',
+  'extension_context_invalidated',
+]);
+
+/**
+ * Error with a known error_type (and optional HTTP status) set where it is thrown.
+ * @param {string} errorType
+ * @param {string} message
+ * @param {{ httpStatus?: number }} [extra]
+ * @returns {Error}
+ */
+export function createReviewError(errorType, message, extra = {}) {
+  const error = new Error(message);
+  error.reviewErrorType = errorType;
+  if (Number.isFinite(extra.httpStatus)) error.httpStatus = extra.httpStatus;
+  return error;
+}
+
+/**
+ * HTTP status in an error, from error.httpStatus or messages such as
+ * "HTTP error 500: ...", "Failed to fetch GitHub diff: 404 Not Found",
+ * "Azure DevOps API error: 403 Forbidden" or "Could not list repositories (404)".
+ * @returns {number|null}
+ */
+export function httpStatusFrom(error, message = String(error?.message || '')) {
+  if (Number.isFinite(error?.httpStatus)) return error.httpStatus;
+  const match =
+    message.match(/(?:HTTP|status|error|diff)[^0-9\n]{0,12}\b([45]\d\d)\b/i) ||
+    message.match(/\(([45]\d\d)\)/);
+  return match ? Number(match[1]) : null;
+}
+
+function isNetworkMessage(lower) {
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network error') ||
+    lower.includes('load failed')
+  );
+}
+
+function statusType(prefix, status) {
+  return status >= 500 ? `${prefix}5xx` : `${prefix}${status}`;
+}
+
+/**
+ * GA4 error_type for a review failure. Values stay a small fixed set so the dimension is readable.
+ * Throw sites can set it directly with createReviewError(); otherwise it comes from the message.
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function classifyReviewError(error) {
+  const tagged = error && typeof error === 'object' && typeof error.reviewErrorType === 'string'
+    ? error.reviewErrorType
+    : null;
+  const message = String((error && error.message) || error || '');
+  const lower = message.toLowerCase();
+
+  if (lower.includes('extension context invalidated') || lower.includes('receiving end does not exist')) {
+    return 'extension_context_invalidated';
+  }
+  if (tagged && tagged !== 'patch_fetch') return tagged;
+
+  const status = httpStatusFrom(error, message);
+  const timedOut = lower.includes('timed out') || lower.includes('timeout');
+
+  if (tagged === 'patch_fetch') {
+    if (status) return statusType('patch_fetch_', status);
+    if (timedOut) return 'patch_fetch_timeout';
+    if (isNetworkMessage(lower)) return 'patch_fetch_network';
+    return 'patch_fetch_failed';
+  }
+
+  if (message.includes('patchContent') || lower.includes('no code changes')) return 'no_code_changes';
+  if (message.includes('Not a Merge request') || message.includes('Not a Pull request')) return 'not_pr_page';
+  if (message.includes('Azure DevOps token')) return 'azure_token';
+  if (message.includes('Integrations') || message.includes('GIT_TOOLS') || message.includes('Git credentials')) {
+    return 'git_credentials';
+  }
+  if (status) return statusType('http_', status);
+  if (timedOut) return 'timeout';
+  if (isNetworkMessage(lower)) return 'network';
+  if (message.includes('Invalid response from code review service')) return 'invalid_response';
+  return 'unknown';
+}
+
+/** True for failures the panel already explains to the user (missing token, no changes, ...). */
+export function isExpectedReviewError(errorType) {
+  return EXPECTED_ERROR_TYPES.has(errorType);
+}
+
+/**
+ * Reports a review failure to Honeybadger unless it is an expected user/page state.
+ * Each (stage, platform, error_type) combination gets its own Honeybadger error group.
+ * @param {unknown} error
+ * @param {{ stage: string, platform?: string|null, errorType: string, trigger?: string, reviewMode?: string, aiProvider?: string|null }} details
+ * @returns {boolean} whether a notice was sent
+ */
+export function reportReviewFailure(error, details) {
+  const { stage, errorType } = details;
+  if (isExpectedReviewError(errorType)) return false;
+
+  const platform = details.platform || 'unknown';
+  const source = error instanceof Error ? error : new Error(String(error ?? 'Unknown review failure'));
+  const notice = new Error(redactSensitiveText(source.message) || 'Unknown review failure');
+  notice.name = source.name && source.name !== 'Error' ? source.name : 'ReviewFailure';
+  if (source.stack) notice.stack = redactSensitiveText(source.stack);
+
+  return notifyWithDetails(notice, {
+    component: 'content',
+    action: 'code_review',
+    fingerprint: `review_failed:${stage}:${platform}:${errorType}`,
+    tags: ['review_failed', `stage:${stage}`, `platform:${platform}`, `error_type:${errorType}`],
+    context: {
+      stage,
+      platform,
+      error_type: errorType,
+      http_status: httpStatusFrom(source) || undefined,
+      trigger: details.trigger,
+      review_mode: details.reviewMode,
+      ai_provider: details.aiProvider || undefined,
+    },
+  });
+}
