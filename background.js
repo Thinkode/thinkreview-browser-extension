@@ -762,6 +762,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true; // Keep channel open
   }
 
+  // Portal Integrations for the signed-in user, used to pre-check URL reviews.
+  // Any failure answers success:false so the caller falls back to the server.
+  if (message.type === 'GET_PORTAL_INTEGRATIONS') {
+    (async () => {
+      try {
+        const stored = await chrome.storage.local.get(['userData', 'user']);
+        const email = stored.userData?.email || getEmailFromStorage(stored);
+        if (!email) {
+          sendResponse({ success: false, error: 'Not logged in' });
+          return;
+        }
+        const headers = await getThinkReviewAuthHeaders();
+        const response = await fetch('https://us-central1-thinkgpt.cloudfunctions.net/listPATIntegrationsThinkReview', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ email }),
+        });
+        if (!response.ok) {
+          sendResponse({ success: false, error: `HTTP ${response.status}` });
+          return;
+        }
+        const data = await response.json();
+        if (!data || data.status !== 'success' || !data.integrations) {
+          sendResponse({ success: false, error: 'Invalid integrations response' });
+          return;
+        }
+        sendResponse({ success: true, integrations: data.integrations });
+      } catch (error) {
+        dbgWarn('GET_PORTAL_INTEGRATIONS failed:', error);
+        sendResponse({ success: false, error: error?.message || String(error) });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'REVIEW_URL_CODE') {
     const { mrUrl, mrId, language, forceRegenerate, reviewFormat, runAgents, reviewSource } = message;
 

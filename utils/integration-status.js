@@ -34,6 +34,23 @@ export function cloudHostsFromIntegrations(integrations) {
   return hosts;
 }
 
+/**
+ * Whether a URL review (reviewUrlCode) can find a portal credential for this platform.
+ * Mirrors the server's pickCredentialForRepositoryUrl: a credential row counts when its
+ * status is missing (saved before status tracking) or 'active'. The server may still
+ * reject a counted row (wrong org, missing secret), so only `false` is definitive.
+ *
+ * @param {Record<string, Array<{ status?: string }>>|null|undefined} integrations
+ * @param {'bitbucket'|'azureDevOps'} platformKey
+ * @returns {boolean|null} null when the integrations are unknown, so callers fail open
+ */
+export function hasUsableUrlReviewCredential(integrations, platformKey) {
+  if (!integrations || typeof integrations !== 'object') return null;
+  const rows = integrations[platformKey];
+  if (!Array.isArray(rows)) return null;
+  return rows.some((row) => row && (!row.status || row.status === 'active'));
+}
+
 const SELF_HOSTED_PROFILES = {
   github: 'github_enterprise',
   gitlab: 'gitlab_self_hosted',
