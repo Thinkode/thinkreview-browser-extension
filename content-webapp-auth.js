@@ -120,10 +120,22 @@
   
     dbgLog('Webapp auth content script loaded on:', currentOrigin);
 
+    // Firefox keeps content-script objects in a separate compartment, so the page
+    // throws `Permission denied to access property` when it reads a plain `detail`.
+    // cloneInto copies the object into the page; Chrome and Edge do not define it.
+    /* global cloneInto */
+    const dispatchToPage = (eventName, detail) => {
+      let pageDetail = detail;
+      try {
+        if (typeof cloneInto === 'function') pageDetail = cloneInto(detail, window);
+      } catch (error) {
+        dbgWarn('cloneInto failed, sending detail as-is:', error);
+      }
+      window.dispatchEvent(new CustomEvent(eventName, { detail: pageDetail }));
+    };
+
     window.addEventListener('thinkreview-request-signin-return', () => {
-      const reply = (detail) => {
-        window.dispatchEvent(new CustomEvent('thinkreview-signin-return-info', { detail }));
-      };
+      const reply = (detail) => dispatchToPage('thinkreview-signin-return-info', detail);
       if (!canMessageExtension()) {
         reply({ available: false });
         return;
@@ -143,9 +155,7 @@
     });
 
     window.addEventListener('thinkreview-return-to-signin-source', () => {
-      const reply = (detail) => {
-        window.dispatchEvent(new CustomEvent('thinkreview-signin-return-result', { detail }));
-      };
+      const reply = (detail) => dispatchToPage('thinkreview-signin-return-result', detail);
       if (!canMessageExtension()) {
         reply({ success: false, error: 'extension-unavailable' });
         return;
