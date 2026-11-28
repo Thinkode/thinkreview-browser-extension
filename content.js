@@ -268,10 +268,7 @@ async function showAzureGitAuthErrorUi(stopEnhancedLoader, errorText, fallbackKi
   return false;
 }
 
-// A positive pre-check is reused for a while so connected users pay for the lookup once.
-const URL_REVIEW_CREDENTIAL_TTL_MS = 10 * 60 * 1000;
 const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 5000;
-const urlReviewCredentialConfirmedAt = { bitbucket: 0, azureDevOps: 0 };
 
 /**
  * True only when portal Integrations definitely hold no usable credential for this
@@ -282,8 +279,6 @@ const urlReviewCredentialConfirmedAt = { bitbucket: 0, azureDevOps: 0 };
  * @param {'bitbucket'|'azureDevOps'} platformKey
  */
 async function isUrlReviewCredentialMissing(platformKey) {
-  const confirmedAt = urlReviewCredentialConfirmedAt[platformKey] || 0;
-  if (confirmedAt && Date.now() - confirmedAt < URL_REVIEW_CREDENTIAL_TTL_MS) return false;
   try {
     const resp = await Promise.race([
       new Promise((resolve) => {
@@ -295,9 +290,7 @@ async function isUrlReviewCredentialMissing(platformKey) {
     ]);
     if (!resp || !resp.success) return false;
     const { hasUsableUrlReviewCredential } = await import(chrome.runtime.getURL('utils/integration-status.js'));
-    const usable = hasUsableUrlReviewCredential(resp.integrations, platformKey);
-    if (usable === true) urlReviewCredentialConfirmedAt[platformKey] = Date.now();
-    return usable === false;
+    return hasUsableUrlReviewCredential(resp.integrations, platformKey) === false;
   } catch (error) {
     dbgWarn('Portal integration pre-check failed; continuing with URL review:', error);
     return false;
