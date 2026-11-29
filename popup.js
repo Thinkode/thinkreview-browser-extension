@@ -9,6 +9,7 @@ import { clampTemperature, clampTopP, clampTopK } from './utils/ollama-options.j
 import { normalizeGatewayBaseUrl, canUseEnterpriseGatewayFromStorage } from './utils/enterprise-gateway.js';
 import { getThinkReviewAuthHeaders } from './utils/extension-auth.js';
 import { azureHostBadges, cloudHostsFromIntegrations, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
+import { BITBUCKET_ORIGINS, rememberBitbucketAllowed } from './utils/bitbucket-access.js';
 
 // Timing constants (in milliseconds)
 const TIMEOUT_AUTO_SIGNIN_WAIT = 500;
@@ -1603,7 +1604,6 @@ async function removeAzureDevOpsDomain(domain) {
 }
 
 // Bitbucket: Allow Bitbucket (request permission for page + API host, store bitbucketAllowed, trigger content script update)
-const BITBUCKET_ORIGINS = ['https://bitbucket.org/*', 'https://api.bitbucket.org/*'];
 const BITBUCKET_TOKEN_MASK = '••••••••••••••••••••••••••••••••••••••••••••••••••';
 
 function initializeBitbucketSettings() {
@@ -1693,9 +1693,7 @@ async function showBitbucketPageBannerIfNeeded() {
 
 /** Saves the granted Bitbucket permission and loads ThinkReview into open Bitbucket tabs. */
 async function onBitbucketAllowed() {
-  await chrome.storage.local.set({ bitbucketAllowed: true });
-  // Registers the content script and injects it into Bitbucket tabs that are already open.
-  chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' });
+  await rememberBitbucketAllowed();
   const banner = document.getElementById('bitbucket-page-banner');
   if (banner) banner.hidden = true;
   loadBitbucketState();

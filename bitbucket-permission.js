@@ -2,7 +2,8 @@
 // Small window the portal opens during onboarding. Browsers only show the host permission
 // prompt from an extension page after a click, so the portal cannot ask for it directly.
 
-const BITBUCKET_ORIGINS = ['https://bitbucket.org/*', 'https://api.bitbucket.org/*'];
+import { BITBUCKET_ORIGINS, rememberBitbucketAllowed } from './utils/bitbucket-access.js';
+
 const CLOSE_DELAY_MS = 1500;
 
 const allowBtn = document.getElementById('allow-btn');
@@ -17,9 +18,7 @@ async function finishAllowed() {
   allowBtn.hidden = true;
   setStatus('✓ Bitbucket allowed. You can go back to ThinkReview.', 'ok');
   try {
-    await chrome.storage.local.set({ bitbucketAllowed: true });
-    // Registers the content script and loads it into Bitbucket tabs that are already open.
-    chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' }, () => void chrome.runtime.lastError);
+    await rememberBitbucketAllowed();
   } catch (_) {
     // permissions.onAdded in the background also updates the content scripts.
   }

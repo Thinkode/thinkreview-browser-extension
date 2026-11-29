@@ -21,6 +21,7 @@ import { hasOpenRouterHostPermission } from './utils/openrouter-permissions.js';
 import { assertSelfHostedGatewayReady } from './utils/enterprise-gateway.js';
 import { fetchPatchContent } from './services/bitbucket-api.js';
 import { createContentScriptRecovery } from './utils/content-script-recovery.js';
+import { BITBUCKET_ORIGINS } from './utils/bitbucket-access.js';
 // Logger module will automatically initialize Honeybadger
 // Set uninstall URL to redirect users to feedback page
 chrome.runtime.setUninstallURL('https://thinkreview.dev/goodbye.html', () => {
@@ -38,9 +39,6 @@ function authExpiredPayload(err) {
 // Rate limiter for OPEN_EXTENSION_PAGE — max 3 opens per 60 seconds
 const OPEN_PAGE_RATE_LIMIT = { max: 3, windowMs: 60 * 1000 };
 const openPageRateLimit = { count: 0, windowStart: 0 };
-
-// Optional host permission that lets ThinkReview run on Bitbucket Cloud (same as popup.js).
-const BITBUCKET_PERMISSION_ORIGINS = ['https://bitbucket.org/*', 'https://api.bitbucket.org/*'];
 
 const OPEN_PAGE_ALLOWED_ORIGINS = [
   'thinkreview.dev',
@@ -1164,7 +1162,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: false, error: 'Unauthorized origin' });
       return true;
     }
-    chrome.permissions.contains({ origins: BITBUCKET_PERMISSION_ORIGINS })
+    chrome.permissions.contains({ origins: BITBUCKET_ORIGINS })
       .then((allowed) => sendResponse({ success: true, allowed }))
       .catch((error) => sendResponse({ success: false, error: error.message }));
     return true;
@@ -1179,7 +1177,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     (async () => {
       try {
-        if (await chrome.permissions.contains({ origins: BITBUCKET_PERMISSION_ORIGINS })) {
+        if (await chrome.permissions.contains({ origins: BITBUCKET_ORIGINS })) {
           sendResponse({ success: true, allowed: true, opened: false });
           return;
         }
