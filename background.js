@@ -21,6 +21,7 @@ import { hasOpenRouterHostPermission } from './utils/openrouter-permissions.js';
 import { assertSelfHostedGatewayReady } from './utils/enterprise-gateway.js';
 import { fetchPatchContent } from './services/bitbucket-api.js';
 import { createContentScriptRecovery } from './utils/content-script-recovery.js';
+import { BITBUCKET_ORIGINS } from './utils/bitbucket-access.js';
 // Logger module will automatically initialize Honeybadger
 // Set uninstall URL to redirect users to feedback page
 chrome.runtime.setUninstallURL('https://thinkreview.dev/goodbye.html', () => {
@@ -762,6 +763,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true; // Keep channel open
   }
 
+  // Portal Integrations for the signed-in user, used to pre-check URL reviews.
+  // Any failure answers success:false so the caller falls back to the server.
+  if (message.type === 'GET_PORTAL_INTEGRATIONS') {
+    (async () => {
+      try {
+        const stored = await chrome.storage.local.get(['userData', 'user']);
+        const email = stored.userData?.email || getEmailFromStorage(stored);
+        if (!email) {
+          sendResponse({ success: false, error: 'Not logged in' });
+          return;
+        }
+        const headers = await getThinkReviewAuthHeaders();
+        const response = await fetch('https://us-central1-thinkgpt.cloudfunctions.net/listPATIntegrationsThinkReview', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ email }),
+        });
+        if (!response.ok) {
+          sendResponse({ success: false, error: `HTTP ${response.status}` });
+          return;
+        }
+        const data = await response.json();
+        if (!data || data.status !== 'success' || !data.integrations) {
+          sendResponse({ success: false, error: 'Invalid integrations response' });
+          return;
+        }
+        sendResponse({ success: true, integrations: data.integrations });
+      } catch (error) {
+        dbgWarn('GET_PORTAL_INTEGRATIONS failed:', error);
+        sendResponse({ success: false, error: error?.message || String(error) });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'REVIEW_URL_CODE') {
     const { mrUrl, mrId, language, forceRegenerate, reviewFormat, runAgents, reviewSource } = message;
 
@@ -1118,6 +1154,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     
     return true; // Keep message channel open for async response
+  }
+
+  // Portal onboarding: whether ThinkReview may run on bitbucket.org (optional host permission).
+  if (message.type === 'GET_BITBUCKET_PERMISSION') {
+    if (!isAllowedOpenPageOrigin(sender.origin || sender.url)) {
+      sendResponse({ success: false, error: 'Unauthorized origin' });
+      return true;
+    }
+    chrome.permissions.contains({ origins: BITBUCKET_ORIGINS })
+      .then((allowed) => sendResponse({ success: true, allowed }))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  // Portal onboarding: open the small window whose Allow button shows the browser's permission prompt.
+  // The portal cannot show that prompt itself; it needs a click inside an extension page.
+  if (message.type === 'OPEN_BITBUCKET_PERMISSION') {
+    if (!isAllowedOpenPageOrigin(sender.origin || sender.url)) {
+      sendResponse({ success: false, error: 'Unauthorized origin' });
+      return true;
+    }
+    (async () => {
+      try {
+        if (await chrome.permissions.contains({ origins: BITBUCKET_ORIGINS })) {
+          sendResponse({ success: true, allowed: true, opened: false });
+          return;
+        }
+        if (!checkOpenPageRateLimit()) {
+          sendResponse({ success: false, error: 'Rate limit exceeded' });
+          return;
+        }
+        await chrome.windows.create({
+          url: chrome.runtime.getURL('bitbucket-permission.html'),
+          type: 'popup',
+          width: 440,
+          height: 400,
+          focused: true,
+        });
+        sendResponse({ success: true, allowed: false, opened: true });
+      } catch (error) {
+        dbgWarn('Could not open the Bitbucket permission window:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
   }
 
   // Open portal sign-in in a new tab (integrated panel + anywhere in extension; fixed URL only).

@@ -9,6 +9,7 @@ import { clampTemperature, clampTopP, clampTopK } from './utils/ollama-options.j
 import { normalizeGatewayBaseUrl, canUseEnterpriseGatewayFromStorage } from './utils/enterprise-gateway.js';
 import { getThinkReviewAuthHeaders } from './utils/extension-auth.js';
 import { azureHostBadges, cloudHostsFromIntegrations, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
+import { BITBUCKET_ORIGINS, rememberBitbucketAllowed } from './utils/bitbucket-access.js';
 
 // Timing constants (in milliseconds)
 const TIMEOUT_AUTO_SIGNIN_WAIT = 500;
@@ -1603,7 +1604,6 @@ async function removeAzureDevOpsDomain(domain) {
 }
 
 // Bitbucket: Allow Bitbucket (request permission for page + API host, store bitbucketAllowed, trigger content script update)
-const BITBUCKET_ORIGINS = ['https://bitbucket.org/*', 'https://api.bitbucket.org/*'];
 const BITBUCKET_TOKEN_MASK = '••••••••••••••••••••••••••••••••••••••••••••••••••';
 
 function initializeBitbucketSettings() {
@@ -1613,6 +1613,11 @@ function initializeBitbucketSettings() {
   if (allowBtn) {
     allowBtn.addEventListener('click', allowBitbucket);
   }
+  const bannerAllowBtn = document.getElementById('bitbucket-banner-allow-btn');
+  if (bannerAllowBtn) {
+    bannerAllowBtn.addEventListener('click', allowBitbucket);
+  }
+  showBitbucketPageBannerIfNeeded();
   const saveTokenBtn = document.getElementById('save-bitbucket-token-btn');
   const tokenInput = document.getElementById('bitbucket-token-input');
   const emailInput = document.getElementById('bitbucket-email-input');
@@ -1627,12 +1632,12 @@ function initializeBitbucketSettings() {
 
 async function loadBitbucketState() {
   try {
-    const hasPermission = await chrome.permissions.contains({ origins: BITBUCKET_ORIGINS });
-    const result = await chrome.storage.local.get(['bitbucketAllowed']);
-    const allowed = result.bitbucketAllowed === true || hasPermission;
-
+    // The browser permission is the source of truth: users can remove it in the browser's
+    // extension settings, which leaves the stored bitbucketAllowed flag stale.
+    const allowed = await hasBitbucketPermission();
     if (allowed) {
-      await chrome.storage.local.set({ bitbucketAllowed: true });
+      const result = await chrome.storage.local.get(['bitbucketAllowed']);
+      if (result.bitbucketAllowed !== true) await chrome.storage.local.set({ bitbucketAllowed: true });
     }
 
     const allowSection = document.getElementById('bitbucket-allow-section');
@@ -1655,43 +1660,85 @@ async function loadBitbucketState() {
   }
 }
 
+async function hasBitbucketPermission() {
+  try {
+    return await chrome.permissions.contains({ origins: BITBUCKET_ORIGINS });
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Shows a banner at the top of the popup when it is opened on a bitbucket.org tab that
+ * ThinkReview has no access to. Without the permission the review button never appears there,
+ * so this is where users look. activeTab lets the popup read the current tab's URL.
+ */
+async function showBitbucketPageBannerIfNeeded() {
+  const banner = document.getElementById('bitbucket-page-banner');
+  if (!banner) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let host = '';
+    try {
+      host = tab?.url ? new URL(tab.url).hostname.toLowerCase() : '';
+    } catch (_) {
+      host = '';
+    }
+    banner.hidden = host !== 'bitbucket.org' || await hasBitbucketPermission();
+  } catch (error) {
+    banner.hidden = true;
+    dbgWarn('Could not check the current tab for Bitbucket:', error);
+  }
+}
+
+/** Saves the granted Bitbucket permission and loads ThinkReview into open Bitbucket tabs. */
+async function onBitbucketAllowed() {
+  await rememberBitbucketAllowed();
+  const banner = document.getElementById('bitbucket-page-banner');
+  if (banner) banner.hidden = true;
+  loadBitbucketState();
+  computePlatformStatuses();
+}
+
 let isAllowingBitbucket = false;
 
 async function allowBitbucket() {
   if (isAllowingBitbucket) return;
-  const allowBtn = document.getElementById('allow-bitbucket-btn');
+  const allowBtns = [
+    document.getElementById('allow-bitbucket-btn'),
+    document.getElementById('bitbucket-banner-allow-btn'),
+  ].filter(Boolean);
   const statusEl = document.getElementById('bitbucket-status');
-  const originalButtonText = allowBtn?.textContent ?? 'Allow Bitbucket';
+  const originalLabels = allowBtns.map((btn) => btn.textContent);
 
   try {
     isAllowingBitbucket = true;
-    if (allowBtn) {
-      allowBtn.textContent = 'Adding...';
-      allowBtn.disabled = true;
-    }
+    allowBtns.forEach((btn) => {
+      btn.textContent = 'Allowing...';
+      btn.disabled = true;
+    });
     if (statusEl) statusEl.textContent = '';
 
+    // Firefox: permissions.request must run before any other await (user-gesture stack).
     const granted = await chrome.permissions.request({ origins: BITBUCKET_ORIGINS });
 
     if (!granted) {
       if (statusEl) statusEl.textContent = 'Permission not granted.';
+      showMessage('Bitbucket access was not allowed, so the review button cannot appear on Bitbucket.', 'error');
       return;
     }
 
-    await chrome.storage.local.set({ bitbucketAllowed: true });
-    chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' });
-
-    loadBitbucketState();
-    showMessage('Bitbucket enabled. Reload Bitbucket pages to use AI reviews.', 'success');
+    await onBitbucketAllowed();
+    showMessage('Bitbucket allowed. The review button will appear on Bitbucket pull requests (reload the page if it does not).', 'success');
   } catch (error) {
     dbgWarn('Error allowing Bitbucket:', error);
     if (statusEl) statusEl.textContent = 'Error: ' + (error.message || 'Failed');
   } finally {
     isAllowingBitbucket = false;
-    if (allowBtn) {
-      allowBtn.textContent = originalButtonText;
-      allowBtn.disabled = false;
-    }
+    allowBtns.forEach((btn, index) => {
+      btn.textContent = originalLabels[index];
+      btn.disabled = false;
+    });
   }
 }
 
@@ -2923,6 +2970,24 @@ function initializePlatformNavigation() {
   document.querySelectorAll('[data-connect-platform]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const platform = btn.getAttribute('data-connect-platform');
+      if (platform === 'bitbucket') {
+        // Connecting the account is not enough on bitbucket.org: without the browser permission the
+        // review button never appears. Ask for both in one click.
+        // Firefox: permissions.request must run before any other await (user-gesture stack).
+        let granted = false;
+        try {
+          granted = await chrome.permissions.request({ origins: BITBUCKET_ORIGINS });
+        } catch (err) {
+          dbgWarn('Bitbucket permission request failed:', err);
+        }
+        if (!granted) {
+          const statusEl = document.getElementById('bitbucket-status');
+          if (statusEl) statusEl.textContent = 'Permission not granted.';
+          showMessage('Allow Bitbucket in the browser first, so the review button can appear on pull requests.', 'error');
+          return;
+        }
+        await onBitbucketAllowed();
+      }
       try {
         const { trackUserAction } = await import(chrome.runtime.getURL('utils/analytics-service.js'));
         trackUserAction('oauth_connect_clicked', { context: `connect_${platform}` }).catch(() => {});
@@ -3085,7 +3150,9 @@ async function computePlatformStatuses() {
 
     const bitbucketConfigured = portalHosts.bitbucket || (result.bitbucketEnabled &&
       (result.bitbucketToken || result.bitbucketEmail));
-    setBadge('bitbucket', bitbucketConfigured ? 'connected' : 'connect');
+    // Without the browser permission nothing runs on bitbucket.org, even when the account is connected.
+    const bitbucketPermitted = await hasBitbucketPermission();
+    setBadge('bitbucket', !bitbucketPermitted ? 'allow' : bitbucketConfigured ? 'connected' : 'connect');
     setConnectControl('bitbucket', Boolean(portalHosts.bitbucket));
 
     const dcDomains = result.bitbucketDataCenterDomains;
@@ -3107,6 +3174,9 @@ function setBadge(platform, status) {
   } else if (status === 'connect') {
     badge.textContent = 'Connect';
     badge.className = 'platform-badge platform-badge-connect';
+  } else if (status === 'allow') {
+    badge.textContent = '⚠ Allow needed';
+    badge.className = 'platform-badge platform-badge-setup';
   } else {
     badge.textContent = '⚙ Setup needed';
     badge.className = 'platform-badge platform-badge-setup';

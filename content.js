@@ -268,6 +268,35 @@ async function showAzureGitAuthErrorUi(stopEnhancedLoader, errorText, fallbackKi
   return false;
 }
 
+const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 15000;
+
+/**
+ * True only when portal Integrations definitely hold no usable credential for this
+ * platform, so reviewUrlCode would fail with "Git credentials unavailable".
+ * Any lookup problem returns false and the review goes ahead; the server's error
+ * then shows the same connect prompt as before.
+ *
+ * @param {'bitbucket'|'azureDevOps'} platformKey
+ */
+async function isUrlReviewCredentialMissing(platformKey) {
+  try {
+    const resp = await Promise.race([
+      new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: 'GET_PORTAL_INTEGRATIONS' }, (r) => {
+          resolve(chrome.runtime.lastError ? null : r);
+        });
+      }),
+      new Promise((resolve) => setTimeout(() => resolve(null), URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS)),
+    ]);
+    if (!resp || !resp.success) return false;
+    const { hasUsableUrlReviewCredential } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+    return hasUsableUrlReviewCredential(resp.integrations, platformKey) === false;
+  } catch (error) {
+    dbgWarn('Portal integration pre-check failed; continuing with URL review:', error);
+    return false;
+  }
+}
+
 /**
  * Azure-only extras (API helpers, token UI, on-prem version probe).
  * Kept off the critical path so the ThinkReview button can appear sooner.
@@ -2239,6 +2268,18 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       // Azure DevOps Services + ThinkReview Cloud: portal Integrations (OAuth/PAT)
       // unless the user saved an extension PAT (original local-diff path).
       if (isAzureServices && aiProvider === 'cloud' && !hasExtensionPat) {
+        if (await isUrlReviewCredentialMissing('azureDevOps')) {
+          dbgLog('Azure DevOps Services: no portal credential, showing connect prompt');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'azure',
+            stage: 'precheck'
+          });
+          const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
+          if (shown) return;
+          throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
+        }
         dbgLog('Azure DevOps Services: using reviewUrlCode (portal Integrations)');
         useUrlReview = true;
         reviewMode = 'url';
@@ -2317,6 +2358,23 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       // Bitbucket Cloud + ThinkReview Cloud: portal Integrations (OAuth/API token)
       // unless the user saved an extension token (original local-diff path).
       if (isBitbucketCloud && aiProvider === 'cloud' && !hasExtensionToken) {
+        if (await isUrlReviewCredentialMissing('bitbucket')) {
+          dbgLog('Bitbucket Cloud: no portal credential, showing connect prompt');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'bitbucket',
+            stage: 'precheck'
+          });
+          try {
+            const bitbucketTokenErrorModule = await import(chrome.runtime.getURL('components/bitbucket-token-error.js'));
+            bitbucketTokenErrorModule.showBitbucketTokenError(stopEnhancedLoader, null, 'integration');
+          } catch (e) {
+            dbgWarn('Failed to show Bitbucket integration prompt:', e);
+            throw new Error('Connect Bitbucket in ThinkReview Integrations, or save an API token in the extension popup.');
+          }
+          return;
+        }
         dbgLog('Bitbucket Cloud: using reviewUrlCode (portal Integrations)');
         useUrlReview = true;
         reviewMode = 'url';
@@ -2494,6 +2552,12 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         && isBitbucketGitAuthText(gitAuthErrorText, bgResponse)
       ) {
         dbgLog('Git credentials unavailable for Bitbucket URL review');
+        trackAnalytics('integration_required', {
+          context: 'code_review',
+          trigger: reviewTrigger,
+          platform: 'bitbucket',
+          stage: 'server'
+        });
         try {
           const bitbucketTokenErrorModule = await import(chrome.runtime.getURL('components/bitbucket-token-error.js'));
           bitbucketTokenErrorModule.showBitbucketTokenError(stopEnhancedLoader, gitAuthErrorText, 'integration');
@@ -2508,6 +2572,12 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       }
       if (looksLikeAzureGitAuth && platformDetector && platformDetector.isOnAzureDevOpsPRPage()) {
         dbgLog('Git credentials unavailable for URL review');
+        trackAnalytics('integration_required', {
+          context: 'code_review',
+          trigger: reviewTrigger,
+          platform: 'azure',
+          stage: 'server'
+        });
         const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, gitAuthErrorText, 'unauthorized');
         if (shown) return;
         throw new Error(

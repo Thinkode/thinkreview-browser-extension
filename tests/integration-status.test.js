@@ -1,4 +1,9 @@
-import { azureHostBadges, cloudHostsFromIntegrations, selfHostedHostsFromIntegrations } from '../utils/integration-status.js';
+import {
+  azureHostBadges,
+  cloudHostsFromIntegrations,
+  hasUsableUrlReviewCredential,
+  selfHostedHostsFromIntegrations,
+} from '../utils/integration-status.js';
 
 describe('cloudHostsFromIntegrations', () => {
   it('marks a host connected only for its cloud OAuth or cloud profile', () => {
@@ -69,5 +74,25 @@ describe('selfHostedHostsFromIntegrations', () => {
         { authType: 'pat', profile: 'azure_server', baseUrl: 'https://devops.example.com/tfs/DefaultCollection' },
       ],
     }).azure).toEqual(['https://devops.example.com/tfs/DefaultCollection']);
+  });
+});
+
+describe('hasUsableUrlReviewCredential', () => {
+  it('is false only when the platform has no usable credential', () => {
+    expect(hasUsableUrlReviewCredential({ bitbucket: [], azureDevOps: [] }, 'bitbucket')).toBe(false);
+    expect(hasUsableUrlReviewCredential({
+      azureDevOps: [{ status: 'invalid' }, { status: 'missing_permissions' }],
+    }, 'azureDevOps')).toBe(false);
+  });
+
+  it('counts active and legacy (no status) credentials like the server does', () => {
+    expect(hasUsableUrlReviewCredential({ bitbucket: [{ authType: 'bitbucket_oauth', status: 'active' }] }, 'bitbucket')).toBe(true);
+    expect(hasUsableUrlReviewCredential({ azureDevOps: [{ authType: 'pat', profile: 'azure_server' }] }, 'azureDevOps')).toBe(true);
+  });
+
+  it('returns null when integrations are unknown so callers fail open', () => {
+    expect(hasUsableUrlReviewCredential(null, 'bitbucket')).toBeNull();
+    expect(hasUsableUrlReviewCredential({}, 'bitbucket')).toBeNull();
+    expect(hasUsableUrlReviewCredential({ bitbucket: 'oops' }, 'bitbucket')).toBeNull();
   });
 });

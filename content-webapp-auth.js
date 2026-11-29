@@ -177,6 +177,38 @@
       }
     });
   
+    // Onboarding: Bitbucket Cloud needs an optional browser permission before the review
+    // button can appear. The portal asks for its state and opens the extension's Allow window.
+    const replyBitbucketPermission = (detail) => dispatchToPage('thinkreview-bitbucket-permission-status', detail);
+    const sendBitbucketPermissionMessage = (type) => {
+      if (!canMessageExtension()) {
+        replyBitbucketPermission({ supported: false });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({ type }, (response) => {
+          if (chrome.runtime.lastError || !response || response.success !== true) {
+            replyBitbucketPermission({ supported: true, error: true });
+            return;
+          }
+          replyBitbucketPermission({
+            supported: true,
+            allowed: response.allowed === true,
+            opened: response.opened === true,
+          });
+        });
+      } catch (error) {
+        dbgWarn('Bitbucket permission message failed:', error);
+        replyBitbucketPermission({ supported: false });
+      }
+    };
+    window.addEventListener('thinkreview-check-bitbucket-permission', () => {
+      sendBitbucketPermissionMessage('GET_BITBUCKET_PERMISSION');
+    });
+    window.addEventListener('thinkreview-open-bitbucket-permission', () => {
+      sendBitbucketPermissionMessage('OPEN_BITBUCKET_PERMISSION');
+    });
+
     // Maximum age for auth data (5 minutes)
     const MAX_AUTH_AGE = 5 * 60 * 1000;
   
