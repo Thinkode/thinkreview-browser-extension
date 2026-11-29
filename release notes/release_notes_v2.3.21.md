@@ -1,6 +1,6 @@
 # ThinkReview - Version 2.3.21 Release Notes
 
-**Release Date:** 1 December 2026
+**Release Date:** 2 December 2026
 
 ---
 
@@ -34,6 +34,7 @@ On **Bitbucket Cloud** and **Azure DevOps** with **ThinkReview Cloud**, ThinkRev
 ## 🐛 Bug Fixes
 
 - **Firefox:** after signing in from the extension, the **Back to your review** dialog on the portal no longer gets stuck with every button disabled.
+- **Privacy:** when something goes wrong during a review, error reporting no longer includes your pull request page address.
 
 ---
 
