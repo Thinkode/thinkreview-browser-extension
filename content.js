@@ -268,7 +268,7 @@ async function showAzureGitAuthErrorUi(stopEnhancedLoader, errorText, fallbackKi
   return false;
 }
 
-const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 5000;
+const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 15000;
 
 /**
  * True only when portal Integrations definitely hold no usable credential for this
