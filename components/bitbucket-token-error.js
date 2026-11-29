@@ -1,9 +1,9 @@
 // bitbucket-token-error.js
 // Module for displaying Bitbucket API token configuration error with helpful UI
 import { dbgLog, dbgWarn } from '../utils/logger.js';
+import { portalConnectUrl } from '../utils/portal-connect.js';
 
 const BITBUCKET_DOCS_URL = 'https://thinkreview.dev/docs/bitbucket-integration';
-const PORTAL_INTEGRATIONS_URL = 'https://portal.thinkreview.dev/integrations?platform=bitbucket';
 
 /**
  * Shows Bitbucket token configuration error with helpful UI
@@ -117,11 +117,6 @@ function createTokenErrorElement() {
   });
   settingsButton.textContent = 'Open Extension Settings';
   settingsButton.addEventListener('click', () => {
-    const host = document.getElementById('review-bitbucket-token-error');
-    if (host?.dataset?.errorKind === 'integration') {
-      window.open(PORTAL_INTEGRATIONS_URL, '_blank', 'noopener,noreferrer');
-      return;
-    }
     dbgLog('[Content] Requesting background to open extension popup for Bitbucket token');
     chrome.runtime.sendMessage({ type: 'OPEN_EXTENSION_POPUP' }, (response) => {
       if (chrome.runtime.lastError) {
@@ -144,18 +139,140 @@ function createTokenErrorElement() {
   learnLink.textContent = 'How to generate Bitbucket token for ThinkReview (takes 60 seconds)';
   learnLink.addEventListener('mouseenter', () => { learnLink.style.textDecoration = 'underline'; });
   learnLink.addEventListener('mouseleave', () => { learnLink.style.textDecoration = 'none'; });
-  learnLink.addEventListener('click', (event) => {
-    const host = document.getElementById('review-bitbucket-token-error');
-    if (host?.dataset?.errorKind !== 'integration') return;
-    event.preventDefault();
-    chrome.runtime.sendMessage({ type: 'OPEN_EXTENSION_POPUP' }, () => {
-      void chrome.runtime.lastError;
-    });
-  });
   actionContainer.appendChild(learnLink);
 
   tokenError.appendChild(actionContainer);
+  tokenError.appendChild(createConnectOptions());
   return tokenError;
+}
+
+function openExtensionPopup() {
+  chrome.runtime.sendMessage({ type: 'OPEN_EXTENSION_POPUP' }, () => {
+    void chrome.runtime.lastError;
+  });
+}
+
+function styledButton(label, primary) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  Object.assign(button.style, {
+    width: '100%',
+    marginTop: '12px',
+    padding: '10px 16px',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    fontSize: '14px',
+    fontWeight: '600',
+    border: primary ? 'none' : '1px solid #4da6ff',
+    backgroundColor: primary ? '#0052CC' : 'transparent',
+    color: primary ? '#ffffff' : '#4da6ff',
+  });
+  return button;
+}
+
+function optionCard({ step, title, badge, text, button, link }) {
+  const card = document.createElement('div');
+  Object.assign(card.style, {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '14px 16px',
+    textAlign: 'left',
+    borderRadius: '8px',
+    border: '1px solid rgba(255, 255, 255, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+  });
+
+  const header = document.createElement('div');
+  Object.assign(header.style, { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' });
+  const label = document.createElement('span');
+  label.textContent = `Option ${step}`;
+  Object.assign(label.style, { fontSize: '11px', fontWeight: '700', letterSpacing: '0.04em', textTransform: 'uppercase', color: '#9aa4b2' });
+  header.appendChild(label);
+  if (badge) {
+    const pill = document.createElement('span');
+    pill.textContent = badge;
+    Object.assign(pill.style, {
+      fontSize: '11px',
+      fontWeight: '600',
+      padding: '1px 8px',
+      borderRadius: '10px',
+      color: '#c9b8ff',
+      border: '1px solid rgba(201, 184, 255, 0.5)',
+    });
+    header.appendChild(pill);
+  }
+  card.appendChild(header);
+
+  const heading = document.createElement('div');
+  heading.textContent = title;
+  Object.assign(heading.style, { marginTop: '6px', fontSize: '15px', fontWeight: '600', color: '#e6e6e6' });
+  card.appendChild(heading);
+
+  const body = document.createElement('p');
+  body.textContent = text;
+  Object.assign(body.style, { margin: '4px 0 0', fontSize: '13px', lineHeight: '1.45', color: '#b3b3b3' });
+  card.appendChild(body);
+
+  card.appendChild(button);
+  if (link) {
+    Object.assign(link.style, { display: 'inline-block', marginTop: '10px', fontSize: '13px', color: '#4da6ff', textDecoration: 'none' });
+    link.addEventListener('mouseenter', () => { link.style.textDecoration = 'underline'; });
+    link.addEventListener('mouseleave', () => { link.style.textDecoration = 'none'; });
+    card.appendChild(link);
+  }
+  return card;
+}
+
+/**
+ * Not-connected state: two ways to give ThinkReview access to bitbucket.org.
+ * Option 1 opens the Bitbucket OAuth flow directly (the portal's /connect route signs the
+ * user in if needed and goes straight to Bitbucket), instead of the Integrations page.
+ */
+function createConnectOptions() {
+  const options = document.createElement('div');
+  options.className = 'bitbucket-connect-options';
+  Object.assign(options.style, {
+    display: 'none',
+    flexDirection: 'column',
+    gap: '12px',
+    width: '100%',
+    maxWidth: '420px',
+  });
+
+  const connectButton = styledButton('Connect with Bitbucket', true);
+  connectButton.className = 'bitbucket-oauth-connect-button';
+  connectButton.addEventListener('click', () => {
+    window.open(portalConnectUrl('bitbucket'), '_blank', 'noopener,noreferrer');
+    import(chrome.runtime.getURL('utils/analytics-service.js'))
+      .then(({ trackUserAction }) => trackUserAction('oauth_connect_clicked', { context: 'connect_bitbucket_panel' }))
+      .catch(() => {});
+  });
+  options.appendChild(optionCard({
+    step: 1,
+    title: 'Connect with Bitbucket',
+    badge: 'Recommended',
+    text: 'Sign in to Bitbucket and approve ThinkReview. No token to create or rotate.',
+    button: connectButton,
+  }));
+
+  const tokenButton = styledButton('Save it in the extension', false);
+  tokenButton.className = 'bitbucket-token-popup-button';
+  tokenButton.addEventListener('click', openExtensionPopup);
+  const docsLink = document.createElement('a');
+  docsLink.href = BITBUCKET_DOCS_URL;
+  docsLink.target = '_blank';
+  docsLink.rel = 'noopener noreferrer';
+  docsLink.textContent = 'How to create one (about 60 seconds)';
+  options.appendChild(optionCard({
+    step: 2,
+    title: 'Use an app password or API token',
+    text: 'Create one in Bitbucket and save it in the ThinkReview extension popup.',
+    button: tokenButton,
+    link: docsLink,
+  }));
+
+  return options;
 }
 
 /**
@@ -172,15 +289,16 @@ function updateTokenErrorKind(container, kind) {
   const settingsButton = container.querySelector('.bitbucket-token-settings-button');
   const learnLink = container.querySelector('.bitbucket-token-learn-link');
 
-  if (resolvedKind === 'integration') {
+  const actions = container.querySelector('.bitbucket-token-actions');
+  const connectOptions = container.querySelector('.bitbucket-connect-options');
+  const isIntegration = resolvedKind === 'integration';
+  if (actions) actions.style.display = isIntegration ? 'none' : 'flex';
+  if (connectOptions) connectOptions.style.display = isIntegration ? 'flex' : 'none';
+
+  if (isIntegration) {
     if (heading) heading.textContent = 'Bitbucket is not connected';
     if (description) {
-      description.textContent = 'Connect Bitbucket in ThinkReview portal Integrations, or save an API token in the extension popup.';
-    }
-    if (settingsButton) settingsButton.textContent = 'Open Integrations';
-    if (learnLink) {
-      learnLink.href = '#';
-      learnLink.textContent = 'Or save an API token in the extension';
+      description.textContent = 'Choose one way to give ThinkReview access to your Bitbucket pull requests.';
     }
     return;
   }
