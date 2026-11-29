@@ -39,6 +39,9 @@ function authExpiredPayload(err) {
 const OPEN_PAGE_RATE_LIMIT = { max: 3, windowMs: 60 * 1000 };
 const openPageRateLimit = { count: 0, windowStart: 0 };
 
+// Optional host permission that lets ThinkReview run on Bitbucket Cloud (same as popup.js).
+const BITBUCKET_PERMISSION_ORIGINS = ['https://bitbucket.org/*', 'https://api.bitbucket.org/*'];
+
 const OPEN_PAGE_ALLOWED_ORIGINS = [
   'thinkreview.dev',
   'portal.thinkreview.dev',
@@ -1153,6 +1156,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     
     return true; // Keep message channel open for async response
+  }
+
+  // Portal onboarding: whether ThinkReview may run on bitbucket.org (optional host permission).
+  if (message.type === 'GET_BITBUCKET_PERMISSION') {
+    if (!isAllowedOpenPageOrigin(sender.origin || sender.url)) {
+      sendResponse({ success: false, error: 'Unauthorized origin' });
+      return true;
+    }
+    chrome.permissions.contains({ origins: BITBUCKET_PERMISSION_ORIGINS })
+      .then((allowed) => sendResponse({ success: true, allowed }))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  }
+
+  // Portal onboarding: open the small window whose Allow button shows the browser's permission prompt.
+  // The portal cannot show that prompt itself; it needs a click inside an extension page.
+  if (message.type === 'OPEN_BITBUCKET_PERMISSION') {
+    if (!isAllowedOpenPageOrigin(sender.origin || sender.url)) {
+      sendResponse({ success: false, error: 'Unauthorized origin' });
+      return true;
+    }
+    (async () => {
+      try {
+        if (await chrome.permissions.contains({ origins: BITBUCKET_PERMISSION_ORIGINS })) {
+          sendResponse({ success: true, allowed: true, opened: false });
+          return;
+        }
+        if (!checkOpenPageRateLimit()) {
+          sendResponse({ success: false, error: 'Rate limit exceeded' });
+          return;
+        }
+        await chrome.windows.create({
+          url: chrome.runtime.getURL('bitbucket-permission.html'),
+          type: 'popup',
+          width: 440,
+          height: 400,
+          focused: true,
+        });
+        sendResponse({ success: true, allowed: false, opened: true });
+      } catch (error) {
+        dbgWarn('Could not open the Bitbucket permission window:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
   }
 
   // Open portal sign-in in a new tab (integrated panel + anywhere in extension; fixed URL only).
