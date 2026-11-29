@@ -108,6 +108,14 @@
         </div>
       </div>
     </header>
+    <div id="bitbucket-page-banner" class="bitbucket-page-banner" role="alert" hidden>
+      <div class="bitbucket-page-banner-text">
+        <strong>Allow ThinkReview on Bitbucket</strong>
+        <p>ThinkReview doesn't have access to bitbucket.org yet, so the review button can't appear on this page.</p>
+      </div>
+      <button type="button" id="bitbucket-banner-allow-btn" class="bitbucket-page-banner-btn">Allow Bitbucket</button>
+    </div>
+
 
     <!-- Welcome Section for Non-Logged-In Users -->
     <div id="welcome-content" class="welcome-content" style="display: none;">
@@ -796,35 +804,35 @@
         <section class="host-panel host-panel--cloud">
           <p class="host-panel-kicker">Cloud</p>
           <h4 class="host-panel-title">bitbucket.org</h4>
-          <div class="wizard-card wizard-card--connect">
-            <div class="wizard-ready-badge wizard-ready-badge--connect">Recommended</div>
-            <p class="wizard-ready-desc">Connect <strong>bitbucket.org</strong>. Allow the browser permission below so the review button can appear on pull requests.</p>
-            <button type="button" class="oauth-connect-btn" data-connect-platform="bitbucket">Connect with Bitbucket</button>
-          </div>
-
-          <div class="platform-subsection" style="margin-top:10px;">
-            <h4 class="subsection-title">Allow Bitbucket in the browser</h4>
-            <p class="settings-description">ThinkReview needs permission to run on bitbucket.org. Connecting the account does not replace this.</p>
+          <div class="platform-subsection">
+            <h4 class="subsection-title"><span class="setup-step-number">1</span>Allow Bitbucket in the browser</h4>
+            <p class="settings-description">Required. Without it the review button does not appear on bitbucket.org, even when your account is connected.</p>
             <div class="bitbucket-header-row" style="margin-top:14px;">
               <div id="bitbucket-allow-section" class="bitbucket-allow-section">
                 <div class="bitbucket-allow-button-row">
                   <button id="allow-bitbucket-btn" class="add-domain-btn">Allow Bitbucket</button>
                   <span id="bitbucket-status" class="bitbucket-status"></span>
                 </div>
-                <p class="help-text bitbucket-allow-hint">You must grant permission by pressing the button above before using ThinkReview on Bitbucket.</p>
               </div>
             </div>
             <div id="bitbucket-enabled-message" class="github-info" style="display: none;">
               <div class="github-info-icon thinkreview-tick-green">✓</div>
               <div class="github-info-content">
-                <p class="github-info-text"><strong>Bitbucket enabled.</strong> Reload Bitbucket pull request pages to use AI code reviews.</p>
+                <p class="github-info-text"><strong>Bitbucket allowed.</strong> The review button appears on Bitbucket pull requests.</p>
               </div>
             </div>
           </div>
 
+          <div class="wizard-card wizard-card--connect" style="margin-top:10px;">
+            <div class="wizard-ready-badge wizard-ready-badge--connect">Recommended</div>
+            <h4 class="subsection-title"><span class="setup-step-number">2</span>Connect your account</h4>
+            <p class="wizard-ready-desc">Connect <strong>bitbucket.org</strong> so ThinkReview can read your pull requests. This also asks for the browser permission in step 1 if it is missing.</p>
+            <button type="button" class="oauth-connect-btn" data-connect-platform="bitbucket">Connect with Bitbucket</button>
+          </div>
+
           <div class="platform-subsection" style="margin-top:10px;">
-            <h4 class="subsection-title">App password or API token</h4>
-            <p class="settings-description">Use this instead of Connect with Bitbucket, or when you want a token with narrower access.</p>
+            <h4 class="subsection-title">Or use an app password or API token</h4>
+            <p class="settings-description">Use this instead of step 2, or when you want a token with narrower access.</p>
             <div id="bitbucket-token-section" class="token-input-section bitbucket-token-section" style="margin-top:10px;">
               <input type="email" id="bitbucket-email-input" placeholder="Atlassian account email" class="token-input bitbucket-email-input">
               <input type="password" id="bitbucket-token-input" class="token-input" placeholder="App password or API token" aria-label="Bitbucket API token">
