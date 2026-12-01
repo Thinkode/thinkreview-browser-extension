@@ -8,6 +8,7 @@ import { githubDetector } from './github-detector.js';
 import { bitbucketDetector } from './bitbucket-detector.js';
 
 import { dbgLog, dbgWarn, dbgError } from '../utils/logger.js';
+import { isGitLabMRPath } from '../utils/gitlab-mr-url.js';
 /**
  * Platform Detector Service
  * Detects whether the current page is GitLab MR, GitHub PR, Azure DevOps PR, or Bitbucket PR
@@ -104,12 +105,10 @@ export class PlatformDetector {
     // (Chrome filtered via registration pattern in background.js)
     // Just verify the URL path indicates an MR page
     const pathname = window.location.pathname;
-    
-    // Check if URL contains merge request path pattern
-    // Handles both old (/merge_requests/) and new (/-/merge_requests/) formats
-    const isMRPath = pathname.includes('/merge_requests/') || 
-                     pathname.includes('/-/merge_requests/') ||
-                     pathname.includes('/merge_requests');
+
+    // A single MR (old /merge_requests/ and new /-/merge_requests/ layouts, any tab).
+    // Not the MR list or /merge_requests/new: auto-reviews there always failed with a patch 404.
+    const isMRPath = isGitLabMRPath(pathname);
     
     dbgLog('GitLab MR detection:', {
       pathname,
