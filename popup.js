@@ -196,6 +196,7 @@ async function forceRefreshUserData() {
       if (await fetchAndDisplayUserData()) {
         showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
       }
+      // true = a fetch ran (it retries and shows its own error); the caller's backup retry is only for CloudService not being ready
       return true;
     }
     return false;
@@ -260,9 +261,9 @@ let userDataFetchAttempted = false;
 
 function fetchAndDisplayUserData() {
   if (!userDataFetchInFlight) {
+    userDataFetchAttempted = true;
     userDataFetchInFlight = loadAndDisplayUserData().finally(() => {
       userDataFetchInFlight = null;
-      userDataFetchAttempted = true;
     });
   }
   return userDataFetchInFlight;
