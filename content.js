@@ -12,6 +12,8 @@ if (typeof DEBUG === 'undefined') {
 
 // Timing constants (in milliseconds)
 const TIMEOUT_AUTO_REVIEW_DELAY = 500;
+// A single GitLab MR, any tab; not the MR list or /merge_requests/new. Same as utils/gitlab-mr-url.js.
+const GITLAB_MR_PATH_PATTERN = /^(.*\/merge_requests\/\d+)(?:\/|$)/;
 const MAX_PATCH_SIZE_FALLBACK = 50_000;
 
 // Logger functions - loaded dynamically to avoid module import issues in content scripts
@@ -97,7 +99,8 @@ async function trackReviewFailure(error, details) {
       platform: details.platform,
       errorType,
       trigger: details.trigger,
-      reviewMode: details.reviewMode
+      reviewMode: details.reviewMode,
+      pageUrl: typeof location !== 'undefined' ? location.href : undefined
     });
   } catch (_) {
     // Reporting must never change what the user sees
@@ -471,7 +474,13 @@ function getPatchUrl() {
     }
   }
 
-  // GitLab and others: keep existing .patch behavior
+  // GitLab: always the MR's own .patch, whichever tab is open (/diffs, /commits, ...)
+  const gitLabMatch = window.location.pathname.match(GITLAB_MR_PATH_PATTERN);
+  if (gitLabMatch) {
+    return `${window.location.origin}${gitLabMatch[1]}.patch`;
+  }
+
+  // Others: keep existing .patch behavior
   let url = window.location.href.replace(/[#?].*$/, '');
   const extension = '.patch';
   
@@ -589,9 +598,7 @@ function isGitLabMRPage() {
   // Chrome filtered via registration pattern in background.js
   // Just verify URL path indicates an MR page
   const pathname = window.location.pathname;
-  const isMRPathPattern = pathname.includes('/merge_requests/') || 
-                         pathname.includes('/-/merge_requests/') ||
-                         pathname.includes('/merge_requests');
+  const isMRPathPattern = GITLAB_MR_PATH_PATTERN.test(pathname);
   
   dbgLog('Page detection:', { 
     isMRPathPattern, 
@@ -680,6 +687,11 @@ async function checkAndTriggerReviewForNewPR() {
     // Not on a PR page: do not clear the integrated panel or reset currentPRId.
     // Keeping currentPRId lets us detect a switch to a *different* PR after browsing
     // elsewhere (clear + optional auto-run only runs in that branch below).
+    // An automatic review scheduled for the PR we just left must not start here.
+    if (pendingAutoReviewTimeoutId != null) {
+      clearTimeout(pendingAutoReviewTimeoutId);
+      pendingAutoReviewTimeoutId = null;
+    }
     // Hide score popup when navigating to a non-PR page
     try {
       const scorePopupModule = await import(chrome.runtime.getURL('components/popup-modules/score-popup.js'));
@@ -2159,6 +2171,13 @@ function dismissIntegratedReviewLoadingUI() {
  * Supports both GitLab (patch) and Azure DevOps (API) platforms
  */
 async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggered = false) {
+  // An automatic review scheduled on a PR page can fire after the user has moved to a non-PR page.
+  // Nothing was asked for there, so don't show (or report to GA4/Honeybadger) an "Unsupported platform" failure.
+  if (isAutoTriggered && !isSupportedPage()) {
+    dbgLog('Skipping automatic review: no longer on a PR page');
+    return;
+  }
+
   // If already processing a review, ignore duplicate auto runs but queue manual intent
   if (isReviewInProgress) {
     if (!isAutoTriggered) {

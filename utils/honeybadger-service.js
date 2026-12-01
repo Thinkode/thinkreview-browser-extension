@@ -77,6 +77,13 @@ export function sanitizeNotice(notice) {
     notice.url = url;
     notice.cgiData = { ...(notice.cgiData || {}), HTTP_REFERER: '[FILTERED]' };
     notice.message = redactSensitiveText(notice.message);
+    // Uncaught page errors (window.onerror) put the page URL in the backtrace, which names private repositories.
+    if (Array.isArray(notice.backtrace)) {
+      notice.backtrace = notice.backtrace.map((frame) => (
+        frame && typeof frame.file === 'string' ? { ...frame, file: redactSensitiveText(frame.file) } : frame
+      ));
+    }
+    if (typeof notice.stack === 'string') notice.stack = redactSensitiveText(notice.stack);
     notice.context = { page_platform: pagePlatform, ...(notice.context || {}) };
   } catch (_) {
     // Never block a notice because of sanitizing

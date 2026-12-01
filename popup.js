@@ -87,14 +87,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Handle webapp auth sync - refresh popup when webapp login is detected
   if (message.type === 'WEBAPP_AUTH_SYNCED') {
     dbgLog('Received webapp auth sync notification, refreshing popup');
-    // Refresh the UI to reflect the new login state
-    (async () => {
-      await updateUIForLoginStatus();
-      // Force refresh user data to get latest info
-      await forceRefreshUserData();
-
-      window.location.reload();
-    })();
+    // Reloading re-runs start-up, which loads the new login state and user data.
+    // Fetching first as well doubled every request (and every reported failure).
+    window.location.reload();
     sendResponse({ success: true });
   }
 });
@@ -198,8 +193,10 @@ async function forceRefreshUserData() {
     if (isLoggedIn && window.CloudService) {
       dbgLog('Force refreshing user data');
       cloudServiceReady = true;
-      await fetchAndDisplayUserData();
-      showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+      if (await fetchAndDisplayUserData()) {
+        showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+      }
+      // true = a fetch ran (it retries and shows its own error); the caller's backup retry is only for CloudService not being ready
       return true;
     }
     return false;
@@ -257,7 +254,23 @@ function isUserLoggedIn() {
 }
 
 // Function to fetch and display review count with retry logic (ThinkReviewGetUserData + subscription CFs)
-async function fetchAndDisplayUserData() {
+// Several popup start-up paths ask for user data at once; share one request so a failure is fetched and reported once.
+// The loader shows its own error state and resolves to whether the data loaded.
+let userDataFetchInFlight = null;
+let userDataFetchAttempted = false;
+
+function fetchAndDisplayUserData() {
+  if (!userDataFetchInFlight) {
+    userDataFetchAttempted = true;
+    userDataFetchInFlight = loadAndDisplayUserData().finally(() => {
+      userDataFetchInFlight = null;
+    });
+  }
+  return userDataFetchInFlight;
+}
+
+/** @returns {Promise<boolean>} whether user data loaded */
+async function loadAndDisplayUserData() {
   const maxRetries = 3;
   pushUserDataLoadingOverlay();
   try {
@@ -269,7 +282,7 @@ async function fetchAndDisplayUserData() {
         updateReviewCount('error');
         await updateSubscriptionStatus('Free', null, false, null);
         await updateSelfHostedProviderVisibility(null);
-        return;
+        return false;
       }
       const backoffTime = Math.pow(2, cloudRetry) * 500;
       dbgLog(`CloudService not available, retrying in ${backoffTime / 1000}s (attempt ${cloudRetry + 1}/${maxRetries})`);
@@ -304,7 +317,7 @@ async function fetchAndDisplayUserData() {
         });
         await updateSelfHostedProviderVisibility(userData);
         dbgLog('User data updated:', userData);
-        return;
+        return true;
       } catch (error) {
         dbgWarn('Error fetching user data:', error);
         if (fetchAttempt >= maxRetries) {
@@ -312,7 +325,7 @@ async function fetchAndDisplayUserData() {
           updateReviewCount('error');
           await updateSubscriptionStatus('Free', null, false, null);
           await updateSelfHostedProviderVisibility(null);
-          return;
+          return false;
         }
         const backoffTime = Math.pow(2, fetchAttempt) * 500;
         dbgLog(`Retrying user data fetch in ${backoffTime / 1000}s (attempt ${fetchAttempt + 1}/${maxRetries})`);
@@ -363,8 +376,9 @@ async function updateUIForLoginStatus() {
       // Fetch review count if CloudService is ready
       if (cloudServiceReady && window.CloudService) {
         dbgLog('CloudService ready, fetching review count immediately');
-        await fetchAndDisplayUserData();
-        showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        if (await fetchAndDisplayUserData()) {
+          showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        }
         pendingUserDataFetch = false; // Clear pending flag
       } else {
         // Mark that we need to fetch review count when CloudService becomes ready
@@ -429,8 +443,9 @@ async function initializePopup() {
     if (cloudServiceReady && window.CloudService && pendingUserDataFetch) {
       dbgLog('CloudService already ready during initialization, processing pending fetch');
       pendingUserDataFetch = false;
-      await fetchAndDisplayUserData();
-      showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+      if (await fetchAndDisplayUserData()) {
+        showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+      }
     }
     
     isInitialized = true;
@@ -451,13 +466,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Initialize popup
   await initializePopup();
   
-  // Trigger immediate CloudService data fetch when popup opens
-  await forceRefreshUserData();
-  
-  // Also trigger after a small delay as backup
-  setTimeout(async () => {
-    await forceRefreshUserData();
-  }, 200); // Small delay to ensure everything is loaded
+  // initializePopup already loads user data when CloudService is ready; only fetch here if it didn't.
+  if (!userDataFetchAttempted) {
+    const refreshed = await forceRefreshUserData();
+    // CloudService may still be loading; try once more shortly after
+    if (!refreshed) {
+      setTimeout(forceRefreshUserData, 200);
+    }
+  }
   
   // Set up domain settings
   initializeDomainSettings();
@@ -573,8 +589,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       // If CloudService is already ready, fetch review count immediately
       if (cloudServiceReady && window.CloudService) {
         dbgLog('CloudService ready, fetching review count immediately after sign-in');
-        await fetchAndDisplayUserData();
-        showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        if (await fetchAndDisplayUserData()) {
+          showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        }
         pendingUserDataFetch = false;
       } else {
         // Mark that we need to fetch review count when CloudService becomes ready
@@ -636,8 +653,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (pendingUserDataFetch) {
         dbgLog('Processing pending review count fetch');
         pendingUserDataFetch = false;
-        await fetchAndDisplayUserData();
-        showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        if (await fetchAndDisplayUserData()) {
+          showSuccessState('Ready to generate AI reviews - Navigate to a PR/MR page to start generating reviews');
+        }
       } else {
         // Otherwise, just fetch the review count normally
         dbgLog('No pending fetch, fetching review count normally');

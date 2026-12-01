@@ -742,8 +742,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           provider: provider === 'self-hosted' ? 'self-hosted' : 'cloud',
         });
       } catch (err) {
-        dbgWarn('Review fetch error:', err);
-        sendResponse({ 
+        // Hitting the review limit is expected and the panel explains it; keep it out of Honeybadger.
+        if (err?.isLimitExceeded) {
+          dbgLog('Review fetch stopped: review limit exceeded');
+        } else {
+          dbgWarn('Review fetch error:', err);
+        }
+        sendResponse({
           success: false, 
           error: err.message,
           isTransientTimeout: err.isTransientTimeout === true,

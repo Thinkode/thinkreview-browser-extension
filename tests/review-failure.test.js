@@ -3,6 +3,7 @@ import {
   createReviewError,
   httpStatusFrom,
   isExpectedReviewError,
+  pageUrlForReport,
 } from '../utils/review-failure.js';
 import { redactSensitiveText, safePageDetails, sanitizeNotice } from '../utils/honeybadger-service.js';
 import { errorDetails, formatMessage } from '../utils/logger.js';
@@ -80,6 +81,24 @@ describe('Honeybadger privacy', () => {
     expect(notice.message).toBe('Failed https://gitlab.com/…');
     expect(notice.context).toEqual({ page_platform: 'gitlab', component: 'content' });
   });
+
+  it('removes page paths from the backtrace and stack of uncaught page errors', () => {
+    const notice = {
+      url: 'https://bitbucket.org/acme/secret/pull-requests/290/diff',
+      message: 'ResizeObserver loop completed with undelivered notifications.',
+      stack: 'Error\n    at https://bitbucket.org/acme/secret/pull-requests/290/diff:1:1',
+      backtrace: [
+        { file: 'https://bitbucket.org/acme/secret/pull-requests/290/diff', method: '?', number: 0 },
+        { file: 'chrome-extension://abc/content.js', method: 'run', number: 10 },
+      ],
+    };
+    sanitizeNotice(notice);
+    expect(notice.backtrace).toEqual([
+      { file: 'https://bitbucket.org/…', method: '?', number: 0 },
+      { file: 'chrome-extension://abc/content.js', method: 'run', number: 10 },
+    ]);
+    expect(notice.stack).toBe('Error\n    at https://bitbucket.org/…');
+  });
 });
 
 describe('logger formatting', () => {
@@ -95,5 +114,18 @@ describe('logger formatting', () => {
     expect(details.error_message).toBe('failed https://github.com/…');
     expect(typeof details.error_stack).toBe('string');
     expect(errorDetails(['no error here'])).toEqual({});
+  });
+});
+
+describe('pageUrlForReport', () => {
+  it('keeps the origin and path but drops the query string and fragment', () => {
+    expect(pageUrlForReport('https://git.example.com/group/repo/-/merge_requests/12/diffs?private_token=abc#note_1'))
+      .toBe('https://git.example.com/group/repo/-/merge_requests/12/diffs');
+  });
+
+  it('ignores missing, invalid and non-web URLs', () => {
+    expect(pageUrlForReport(undefined)).toBeUndefined();
+    expect(pageUrlForReport('not a url')).toBeUndefined();
+    expect(pageUrlForReport('chrome-extension://abc/popup.html')).toBeUndefined();
   });
 });
