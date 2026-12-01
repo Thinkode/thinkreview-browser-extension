@@ -1,6 +1,7 @@
 // review-failure.js
 // Classifies code review failures for GA4 and reports unexpected ones to Honeybadger.
-// Nothing here sends page URLs, repository paths, code or email addresses.
+// Nothing here sends code or email addresses. Page URLs are sent only for the
+// failure types in PAGE_URL_ERROR_TYPES, which can't be debugged without them.
 
 import { notifyWithDetails, redactSensitiveText } from './honeybadger-service.js';
 
@@ -26,6 +27,27 @@ const EXPECTED_ERROR_TYPES = new Set([
   'git_credentials',
   'extension_context_invalidated',
 ]);
+
+// The page URL is the only way to tell why these happen (which host or URL shape we don't recognise).
+const PAGE_URL_ERROR_TYPES = new Set([
+  'unsupported_platform',
+  'patch_fetch_404',
+]);
+
+/**
+ * Page URL without query string or fragment (those can carry tokens), or undefined.
+ * @param {string} [href]
+ * @returns {string|undefined}
+ */
+export function pageUrlForReport(href) {
+  try {
+    const url = new URL(href);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+    return `${url.origin}${url.pathname}`;
+  } catch (_) {
+    return undefined;
+  }
+}
 
 /**
  * Error with a known error_type (and optional HTTP status) set where it is thrown.
@@ -118,7 +140,7 @@ export function isExpectedReviewError(errorType) {
  * Reports a review failure to Honeybadger unless it is an expected user/page state.
  * Each (stage, platform, error_type) combination gets its own Honeybadger error group.
  * @param {unknown} error
- * @param {{ stage: string, platform?: string|null, errorType: string, trigger?: string, reviewMode?: string, aiProvider?: string|null }} details
+ * @param {{ stage: string, platform?: string|null, errorType: string, trigger?: string, reviewMode?: string, aiProvider?: string|null, pageUrl?: string }} details
  * @returns {boolean} whether a notice was sent
  */
 export function reportReviewFailure(error, details) {
@@ -144,6 +166,7 @@ export function reportReviewFailure(error, details) {
       trigger: details.trigger,
       review_mode: details.reviewMode,
       ai_provider: details.aiProvider || undefined,
+      page_url: PAGE_URL_ERROR_TYPES.has(errorType) ? pageUrlForReport(details.pageUrl) : undefined,
     },
   });
 }

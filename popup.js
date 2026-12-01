@@ -87,14 +87,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Handle webapp auth sync - refresh popup when webapp login is detected
   if (message.type === 'WEBAPP_AUTH_SYNCED') {
     dbgLog('Received webapp auth sync notification, refreshing popup');
-    // Refresh the UI to reflect the new login state
-    (async () => {
-      await updateUIForLoginStatus();
-      // Force refresh user data to get latest info
-      await forceRefreshUserData();
-
-      window.location.reload();
-    })();
+    // Reloading re-runs start-up, which loads the new login state and user data.
+    // Fetching first as well doubled every request (and every reported failure).
+    window.location.reload();
     sendResponse({ success: true });
   }
 });
@@ -257,7 +252,21 @@ function isUserLoggedIn() {
 }
 
 // Function to fetch and display review count with retry logic (ThinkReviewGetUserData + subscription CFs)
-async function fetchAndDisplayUserData() {
+// Several popup start-up paths ask for user data at once; share one request so a failure is fetched and reported once.
+let userDataFetchInFlight = null;
+let userDataLoadedOnce = false;
+
+function fetchAndDisplayUserData() {
+  if (!userDataFetchInFlight) {
+    userDataFetchInFlight = loadAndDisplayUserData().finally(() => {
+      userDataFetchInFlight = null;
+      userDataLoadedOnce = true;
+    });
+  }
+  return userDataFetchInFlight;
+}
+
+async function loadAndDisplayUserData() {
   const maxRetries = 3;
   pushUserDataLoadingOverlay();
   try {
@@ -451,13 +460,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Initialize popup
   await initializePopup();
   
-  // Trigger immediate CloudService data fetch when popup opens
-  await forceRefreshUserData();
-  
-  // Also trigger after a small delay as backup
-  setTimeout(async () => {
-    await forceRefreshUserData();
-  }, 200); // Small delay to ensure everything is loaded
+  // initializePopup already loads user data when CloudService is ready; only fetch here if it didn't.
+  if (!userDataLoadedOnce) {
+    const refreshed = await forceRefreshUserData();
+    // CloudService may still be loading; try once more shortly after
+    if (!refreshed) {
+      setTimeout(forceRefreshUserData, 200);
+    }
+  }
   
   // Set up domain settings
   initializeDomainSettings();

@@ -2,6 +2,7 @@ import { dbgLog, dbgWarn, dbgError } from '../utils/logger.js';
 import { getThinkReviewAuthHeaders, handleUnauthorizedResponse, AuthExpiredError } from '../utils/extension-auth.js';
 import { filterValidCreditPacks } from '../utils/credit-pack-validation.js';
 import { canUseEnterpriseGatewayFromStorage } from '../utils/enterprise-gateway.js';
+import { getSyncedServerUser } from '../utils/sync-user-response.js';
 
 // Cached once at module load; chrome.runtime.getManifest() is synchronous and
 // returns the same static value for the lifetime of the extension page.
@@ -170,10 +171,8 @@ export class CloudService {
       const data = await response.json();
       dbgLog('Cloud function response:', data);
       
-      if (data.status === 'success' && data.data && data.data.currentUser) {
-        // Store the server-side user ID for future reference
-        const serverUser = data.data.currentUser;
-        
+      const serverUser = getSyncedServerUser(data);
+      if (serverUser) {
         // Merge the server data with the local user data
         const mergedUserData = {
           ...userData,
@@ -188,7 +187,8 @@ export class CloudService {
         
         return mergedUserData;
       } else {
-        dbgWarn('Invalid response from cloud function:', data);
+        // Never log the body: it is the user's full account record and warnings go to Honeybadger.
+        dbgWarn('Invalid response from cloud function:', { status: data?.status, hasData: Boolean(data?.data) });
         return userData;
       }
     } catch (error) {
@@ -1404,7 +1404,8 @@ export class CloudService {
    */
   static async fetchNewsMessageThinkReview() {
     dbgLog('Fetching ThinkReview news message');
-    const TIMEOUT_MS = 2500;
+    // The banner loads in the background, so a slow cold start can wait; 2.5s aborted dozens of fetches a day.
+    const TIMEOUT_MS = 8000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
@@ -1468,7 +1469,12 @@ export class CloudService {
         ctaUrl
       };
     } catch (error) {
-      dbgWarn('Error fetching ThinkReview news message:', error);
+      // A timed-out banner fetch just means no banner this time; only report real failures.
+      if (error?.name === 'AbortError') {
+        dbgLog('ThinkReview news message fetch timed out');
+      } else {
+        dbgWarn('Error fetching ThinkReview news message:', error);
+      }
       return null;
     } finally {
       clearTimeout(timeoutId);

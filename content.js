@@ -97,7 +97,8 @@ async function trackReviewFailure(error, details) {
       platform: details.platform,
       errorType,
       trigger: details.trigger,
-      reviewMode: details.reviewMode
+      reviewMode: details.reviewMode,
+      pageUrl: typeof location !== 'undefined' ? location.href : undefined
     });
   } catch (_) {
     // Reporting must never change what the user sees
