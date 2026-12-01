@@ -1,6 +1,6 @@
 # ThinkReview - Version 2.3.21 Release Notes
 
-**Release Date:** 1 December 2026
+**Release Date:** 4 December 2026
 
 ---
 
@@ -29,11 +29,33 @@ If Bitbucket is not connected when you start a review, the review panel now show
 
 On **Bitbucket Cloud** and **Azure DevOps** with **ThinkReview Cloud**, ThinkReview checks your portal Integrations before starting a review. If the account is not connected, the panel tells you how to connect it right away, instead of the review failing partway through.
 
+### GitLab reviews on every MR tab 🦊
+
+On GitLab merge requests, ThinkReview recognises the MR on any tab (such as **Changes**, **Commits**, or **Overview**) and loads the correct patch for that merge request.
+
+### Clearer messages when a review cannot run 📋
+
+When something stops a review, the panel explains the reason in plain language (for example missing credentials or not being on a pull request page), so you know what to do next without a vague error.
+
+---
+
+## ✨ Additional Improvements
+
+### Smoother extension popup after sign-in 🔐
+
+The popup shows **Ready to generate AI reviews** only after your account information has loaded, and reloads more cleanly after portal sign-in without duplicate requests.
+
+### Fewer surprise automatic reviews 🛑
+
+If you leave a pull request page before a scheduled automatic review runs, ThinkReview cancels that run instead of treating the new page as an unsupported review target.
+
 ---
 
 ## 🐛 Bug Fixes
 
 - **Firefox:** after signing in from the extension, the **Back to your review** dialog on the portal no longer gets stuck with every button disabled.
+- **Account sync:** signing in and syncing your ThinkReview account is more reliable when the server returns your user profile in different supported formats.
+- **Privacy:** diagnostic error reports avoid sending full pull request URLs when they are not needed to fix the issue.
 
 ---
 
