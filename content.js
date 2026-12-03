@@ -1078,6 +1078,7 @@ function getLoginAuthWatcher() {
       .then((mod) => {
         const watcher = mod.createLoginAuthWatcher({
           isUserLoggedIn,
+          isContextValid: () => !!chrome.runtime?.id,
           onAuthAvailable: () => {
             dbgLog('Auth detected in integrated panel; starting review without page refresh');
             return fetchAndDisplayCodeReview(false, false);
@@ -1108,6 +1109,18 @@ function handleIntegratedPanelAuthAvailable() {
 
 // Start loading the watcher immediately so it is ready when the user signs in.
 getLoginAuthWatcher();
+
+// A login prompt already on the page belongs to the version before an extension update.
+// Its sign-in button and polling no longer work, so replace it with a live one.
+function replaceStaleLoginPrompt() {
+  const stalePrompt = document.getElementById('review-login-prompt');
+  if (!stalePrompt) return;
+  const wasVisible = !stalePrompt.classList.contains('gl-hidden');
+  const notice = stalePrompt.querySelector('#review-session-expired-notice');
+  const sessionExpired = !!notice && !notice.classList.contains('gl-hidden');
+  stalePrompt.remove();
+  if (wasVisible) showLoginPrompt({ sessionExpired });
+}
 
 let upgradePromptLoader = null;
 let thinkReviewLoaderModulePromise = null;
@@ -3181,6 +3194,7 @@ async function initializeExtension() {
 
   startSPANavigationMonitoring();
   await initializePlatformDetection();
+  replaceStaleLoginPrompt();
 
   // Check if we should show the button (always true for Azure DevOps and GitHub, only on MR pages for GitLab)
   if (shouldShowButton()) {

@@ -164,6 +164,53 @@ describe('createLoginAuthWatcher', () => {
     expect(watcher.isPolling()).toBe(false);
   });
 
+  function makePoller(options) {
+    const clearIntervalFn = jest.fn();
+    let tick;
+    const watcher = createLoginAuthWatcher({
+      getDocument: () => document,
+      setIntervalFn: (fn) => { tick = fn; return 1; },
+      clearIntervalFn,
+      ...options,
+    });
+    return { watcher, clearIntervalFn, tick: () => tick() };
+  }
+
+  it('stops polling without reading storage after an extension update', async () => {
+    makeDoc({ visible: true });
+    let valid = true;
+    const isUserLoggedIn = jest.fn(async () => false);
+    const { watcher, clearIntervalFn, tick } = makePoller({
+      isUserLoggedIn, onAuthAvailable: jest.fn(), isContextValid: () => valid,
+    });
+    await watcher.startPoll();
+    expect(isUserLoggedIn).toHaveBeenCalledTimes(1);
+
+    valid = false;
+    await expect(tick()).resolves.toBe(false);
+    expect(isUserLoggedIn).toHaveBeenCalledTimes(1);
+    expect(clearIntervalFn).toHaveBeenCalledWith(1);
+    expect(watcher.isPolling()).toBe(false);
+  });
+
+  it('still picks up the login after a failed check', async () => {
+    makeDoc({ visible: true });
+    const isUserLoggedIn = jest.fn()
+      .mockRejectedValueOnce(new Error('storage unavailable'))
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const onAuthAvailable = jest.fn(async () => {});
+    const { watcher, tick } = makePoller({ isUserLoggedIn, onAuthAvailable });
+
+    await expect(watcher.startPoll()).resolves.toBe(false);
+    expect(watcher.isPolling()).toBe(true);
+    await tick();
+    expect(onAuthAvailable).not.toHaveBeenCalled();
+    await tick();
+    expect(onAuthAvailable).toHaveBeenCalledTimes(1);
+    expect(watcher.isPolling()).toBe(false);
+  });
+
   it('ignores duplicate in-flight auth pickups', async () => {
     makeDoc({ visible: true });
     let resolveAuth;
