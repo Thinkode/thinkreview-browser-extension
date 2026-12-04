@@ -36,6 +36,13 @@ test('signs out without retrying when the current token is rejected', async () =
   expect(stored.userData).toBeUndefined();
 });
 
+test('keeps the new session when the retry is rejected', async () => {
+  globalThis.fetch = jest.fn(async () => { stored.extensionAuthToken = 'new'; return reply(401); });
+  await expect(CloudService.thinkReviewFetch('https://x/review', {})).rejects.toMatchObject({ isAuthExpired: true });
+  expect(sentTokens()).toEqual(['Bearer old', 'Bearer new']);
+  expect(stored.extensionAuthToken).toBe('new');
+});
+
 test('stops after one retry if the token keeps changing', async () => {
   let n = 0;
   globalThis.fetch = jest.fn(async () => { n += 1; stored.extensionAuthToken = `new${n}`; return reply(401); });

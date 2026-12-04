@@ -70,10 +70,12 @@ export class CloudService {
     });
 
     if (response.status === 401) {
-      const sessionCleared = await handleUnauthorizedResponse(sentToken);
-      // Sign-in replaced the token while this request was running: retry once with the new one.
-      if (!sessionCleared && !isRetry) {
-        return CloudService.thinkReviewFetch(url, body, extraInit, true);
+      // A rejected retry must not sign the user out: after an account switch its body
+      // still has the old email, so the new token can be valid. The next request decides.
+      if (!isRetry) {
+        const sessionCleared = await handleUnauthorizedResponse(sentToken);
+        // Sign-in replaced the token while this request was running: retry once with the new one.
+        if (!sessionCleared) return CloudService.thinkReviewFetch(url, body, extraInit, true);
       }
       throw new AuthExpiredError();
     }
