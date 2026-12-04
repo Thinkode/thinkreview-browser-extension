@@ -16,7 +16,7 @@ import { AzureDevOpsAuthError } from './services/azure-devops-api.js';
 
 import { dbgLog, dbgWarn, dbgError } from './utils/logger.js';
 import { trackUserActionSafe } from './utils/analytics-service.js';
-import { getThinkReviewAuthHeaders, EXTENSION_AUTH_TOKEN_KEY, isAuthExpiredError, handleUnauthorizedResponse, AuthExpiredError } from './utils/extension-auth.js';
+import { getThinkReviewAuthHeaders, EXTENSION_AUTH_TOKEN_KEY, isAuthExpiredError, isCurrentExtensionToken, handleUnauthorizedResponse, AuthExpiredError } from './utils/extension-auth.js';
 import { hasOpenRouterHostPermission } from './utils/openrouter-permissions.js';
 import { assertSelfHostedGatewayReady } from './utils/enterprise-gateway.js';
 import { fetchPatchContent } from './services/bitbucket-api.js';
@@ -1664,6 +1664,13 @@ async function handleWebappAuthChanged(message, sender, sendResponse) {
     // Sync user data with CloudService to get full user profile
     try {
       const syncedUser = await CloudService.syncUserData(message.userData);
+      // The sync can take seconds. If the token was replaced or rejected meanwhile,
+      // saving this session would bring back a token the server no longer accepts.
+      if (extensionAuthToken && !(await isCurrentExtensionToken(extensionAuthToken))) {
+        dbgLog('Ignoring sign-in: its token is no longer current');
+        sendResponse({ success: false, error: 'Sign-in was replaced' });
+        return;
+      }
       const userData = syncedUser.data && syncedUser.data.currentUser ? 
         syncedUser.data.currentUser : syncedUser;
       
@@ -1674,9 +1681,6 @@ async function handleWebappAuthChanged(message, sender, sendResponse) {
         authSource: 'webapp',
         lastSynced: Date.now()
       };
-      if (extensionAuthToken) {
-        storagePayload[EXTENSION_AUTH_TOKEN_KEY] = extensionAuthToken;
-      }
       await chrome.storage.local.set(storagePayload);
       
       dbgLog('Webapp auth synced successfully');
@@ -1694,9 +1698,6 @@ async function handleWebappAuthChanged(message, sender, sendResponse) {
         authSource: 'webapp',
         lastSynced: Date.now()
       };
-      if (extensionAuthToken) {
-        fallbackPayload[EXTENSION_AUTH_TOKEN_KEY] = extensionAuthToken;
-      }
       await chrome.storage.local.set(fallbackPayload);
 
       notifyWebappAuthSynced(message.userData);
