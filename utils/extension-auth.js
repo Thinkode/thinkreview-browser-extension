@@ -66,6 +66,16 @@ export function unauthorizedResponseIsStale(sentToken, currentToken) {
     && sentToken !== currentToken;
 }
 
+/**
+ * False when another sign-in, or a rejected token, replaced this one in storage.
+ * @param {string} token
+ * @returns {Promise<boolean>}
+ */
+export async function isCurrentExtensionToken(token) {
+  const stored = await chrome.storage.local.get([EXTENSION_AUTH_TOKEN_KEY]);
+  return stored[EXTENSION_AUTH_TOKEN_KEY] === token;
+}
+
 /** Clear local session and broadcast to extension UI. Returns false when the 401 was for a replaced token. */
 export async function handleUnauthorizedResponse(sentToken) {
   if (sentToken) {

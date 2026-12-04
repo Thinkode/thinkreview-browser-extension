@@ -45,6 +45,7 @@ export function storageChangeLooksLikeLogin(changes) {
  * @param {{
  *   isUserLoggedIn: () => boolean | Promise<boolean>,
  *   onAuthAvailable: () => unknown | Promise<unknown>,
+ *   isContextValid?: () => boolean,
  *   getDocument?: () => Document,
  *   setIntervalFn?: typeof setInterval,
  *   clearIntervalFn?: typeof clearInterval,
@@ -54,6 +55,7 @@ export function createLoginAuthWatcher(options) {
   const {
     isUserLoggedIn,
     onAuthAvailable,
+    isContextValid = () => true,
     getDocument = () => document,
     setIntervalFn = setInterval,
     clearIntervalFn = clearInterval,
@@ -70,12 +72,23 @@ export function createLoginAuthWatcher(options) {
   }
 
   async function handleAuthAvailable() {
+    // After an extension update this script can't read storage again. The new
+    // version's content script takes over the login prompt.
+    if (!isContextValid()) {
+      stopPoll();
+      return false;
+    }
     if (inFlight) return false;
     if (!isLoginPromptVisible(getDocument())) return false;
 
     inFlight = true;
     try {
-      const loggedIn = await isUserLoggedIn();
+      let loggedIn = false;
+      try {
+        loggedIn = await isUserLoggedIn();
+      } catch {
+        // Keep polling: the next tick retries, or stops if the extension was updated.
+      }
       if (!loggedIn) return false;
       if (!isLoginPromptVisible(getDocument())) return false;
       stopPoll();

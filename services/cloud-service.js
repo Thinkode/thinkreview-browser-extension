@@ -56,7 +56,7 @@ export class CloudService {
    * @param {RequestInit} [extraInit] - signal, method override, etc.
    * @returns {Promise<Response>}
    */
-  static async thinkReviewFetch(url, body, extraInit = {}) {
+  static async thinkReviewFetch(url, body, extraInit = {}, isRetry = false) {
     const authHeaders = await getThinkReviewAuthHeaders();
     const sentToken = typeof authHeaders.Authorization === 'string'
       ? authHeaders.Authorization.replace(/^Bearer\s+/i, '')
@@ -70,7 +70,13 @@ export class CloudService {
     });
 
     if (response.status === 401) {
-      await handleUnauthorizedResponse(sentToken);
+      // A rejected retry must not sign the user out: after an account switch its body
+      // still has the old email, so the new token can be valid. The next request decides.
+      if (!isRetry) {
+        const sessionCleared = await handleUnauthorizedResponse(sentToken);
+        // Sign-in replaced the token while this request was running: retry once with the new one.
+        if (!sessionCleared) return CloudService.thinkReviewFetch(url, body, extraInit, true);
+      }
       throw new AuthExpiredError();
     }
 

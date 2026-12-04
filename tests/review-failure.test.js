@@ -5,7 +5,7 @@ import {
   isExpectedReviewError,
   pageUrlForReport,
 } from '../utils/review-failure.js';
-import { redactSensitiveText, safePageDetails, sanitizeNotice } from '../utils/honeybadger-service.js';
+import { redactSensitiveText, safePageDetails, sanitizeNotice, shouldSendNotice } from '../utils/honeybadger-service.js';
 import { errorDetails, formatMessage } from '../utils/logger.js';
 
 describe('classifyReviewError', () => {
@@ -98,6 +98,15 @@ describe('Honeybadger privacy', () => {
       { file: 'chrome-extension://abc/content.js', method: 'run', number: 10 },
     ]);
     expect(notice.stack).toBe('Error\n    at https://bitbucket.org/…');
+  });
+});
+
+describe('shouldSendNotice', () => {
+  it('drops known noise and keeps real errors', () => {
+    expect(shouldSendNotice({ message: 'UnhandledPromiseRejectionWarning: Error: Extension context invalidated.' })).toBe(false);
+    expect(shouldSendNotice({ message: 'ResizeObserver loop completed with undelivered notifications.' })).toBe(false);
+    expect(shouldSendNotice({ message: 'Review timed out. Please try again.' })).toBe(true);
+    expect(shouldSendNotice({})).toBe(true);
   });
 });
 

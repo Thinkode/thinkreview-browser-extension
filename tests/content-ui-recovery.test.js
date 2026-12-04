@@ -159,3 +159,24 @@ test('visibility change immediately recovers navigation and a missing trigger', 
   await resume();
   expect(ctx.document.removeEventListener).toHaveBeenCalledWith('visibilitychange', resume);
 });
+
+const replaceStale = content.slice(content.indexOf('function replaceStaleLoginPrompt()'), content.indexOf('let upgradePromptLoader'));
+
+function runReplaceStale(html) {
+  document.body.innerHTML = html;
+  const showLoginPrompt = jest.fn();
+  new Function('document', 'showLoginPrompt', `${replaceStale}\nreplaceStaleLoginPrompt();`)(document, showLoginPrompt);
+  return showLoginPrompt;
+}
+
+test('replaces a login prompt left over from before an extension update', () => {
+  const shown = runReplaceStale('<div id="review-login-prompt"><p id="review-session-expired-notice"></p></div>');
+  expect(document.getElementById('review-login-prompt')).toBeNull();
+  expect(shown).toHaveBeenCalledWith({ sessionExpired: true });
+});
+
+test('does not show a login prompt that was hidden or missing', () => {
+  expect(runReplaceStale('<div id="review-login-prompt" class="gl-hidden"></div>')).not.toHaveBeenCalled();
+  expect(document.getElementById('review-login-prompt')).toBeNull();
+  expect(runReplaceStale('')).not.toHaveBeenCalled();
+});

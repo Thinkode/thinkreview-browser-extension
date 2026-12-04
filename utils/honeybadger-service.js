@@ -90,6 +90,14 @@ export function sanitizeNotice(notice) {
   }
 }
 
+// Not actionable: tabs left open across an extension update, and a harmless browser warning from the page.
+const IGNORED_MESSAGES = /extension context invalidated|ResizeObserver loop/i;
+
+/** beforeNotify handler: returning false stops the notice from being sent. */
+export function shouldSendNotice(notice) {
+  return !IGNORED_MESSAGES.test(String(notice?.message ?? ''));
+}
+
 /**
  * Safe configure + setContext helper; never throws.
  */
@@ -104,6 +112,7 @@ function safeConfigure(hb, apiKey, revision) {
       breadcrumbsEnabled: false,
     });
     if (!hb.__thinkreviewSanitizer && typeof hb.beforeNotify === 'function') {
+      hb.beforeNotify(shouldSendNotice);
       hb.beforeNotify(sanitizeNotice);
       hb.__thinkreviewSanitizer = true;
     }
