@@ -1,6 +1,6 @@
 # ThinkReview - Version 2.3.23 Release Notes
 
-**Release Date:** 6 December 2026
+**Release Date:** 8 December 2026
 
 ---
 
