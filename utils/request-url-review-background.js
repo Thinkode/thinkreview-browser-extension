@@ -5,7 +5,7 @@
  * Do not abort the long fetch: Cloud Run can cancel on disconnect.
  */
 
-import { createReviewTimeoutTracker } from './review-timeout-details.js';
+import { createReviewTimeoutTracker, readAiProvider } from './review-timeout-details.js';
 
 const CHROME_SAFE_WAIT_MS = 4 * 60 * 1000;
 const PRE_POLL_CHECK_MS = 2 * 1000;
@@ -14,11 +14,6 @@ const DEADLINE_MS = 15 * 60 * 1000;
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function getAiProvider() {
-  const stored = await chrome.storage.local.get(['aiProvider']);
-  return stored.aiProvider || 'cloud';
 }
 
 function sendMessage(payload) {
@@ -55,10 +50,8 @@ export async function requestUrlReviewFromBackground(payload) {
   const startedAt = Date.now();
   const tracker = createReviewTimeoutTracker(startedAt);
   let settled = null;
-  let replied = false;
 
   const longReview = sendMessage({ type: 'REVIEW_URL_CODE', ...payload }).then((resp) => {
-    replied = true;
     tracker.recordReply(resp);
     if (settled == null && isTerminalReviewResponse(resp)) settled = resp;
     return resp;
@@ -94,13 +87,13 @@ export async function requestUrlReviewFromBackground(payload) {
     }
     return settled;
   }
-  const repliedBeforeDeadline = replied;
+  const settledBeforeDeadline = tracker.settled;
   const late = await longReview;
   if (isTerminalReviewResponse(late)) return late;
-  const aiProvider = await getAiProvider().catch(() => null);
+  const aiProvider = await readAiProvider().catch(() => null);
   return {
     success: false,
     error: 'Review timed out. Please try again.',
-    timeoutDetails: tracker.details({ aiProvider, repliedBeforeDeadline }),
+    timeoutDetails: tracker.details({ aiProvider, settledBeforeDeadline }),
   };
 }

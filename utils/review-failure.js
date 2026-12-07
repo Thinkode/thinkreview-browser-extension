@@ -138,10 +138,22 @@ export function isExpectedReviewError(errorType) {
 
 // Longest raw error text kept in a timeout report.
 const MAX_REPORTED_ERROR_CHARS = 300;
+// API keys (sk-or-..., sk-...), bearer tokens and other long key-like strings.
+const KEY_LIKE = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bBearer\s+\S+|[A-Za-z0-9_+/=-]{32,}/gi;
+// JSON.parse errors quote the start of the text they failed on, which can be model output.
+const QUOTED_INPUT = /("[^"]*"\.\.\.|"[^"]*") is not valid JSON/g;
 
-function shortRedacted(text) {
+/**
+ * Provider and backend error text with emails, URL paths, key-like strings and
+ * quoted parse input removed, cut to MAX_REPORTED_ERROR_CHARS.
+ * @param {unknown} text
+ * @returns {string|undefined}
+ */
+export function redactReviewErrorText(text) {
   if (text == null || text === '') return undefined;
-  const redacted = redactSensitiveText(String(text));
+  const redacted = redactSensitiveText(String(text))
+    .replace(QUOTED_INPUT, '[input] is not valid JSON')
+    .replace(KEY_LIKE, '[redacted]');
   return redacted.length > MAX_REPORTED_ERROR_CHARS
     ? `${redacted.slice(0, MAX_REPORTED_ERROR_CHARS)}…`
     : redacted;
@@ -159,15 +171,16 @@ export function timeoutReportContext(timeoutDetails) {
   return {
     elapsed_ms: timeoutDetails.elapsed_ms,
     bg_replied: timeoutDetails.bg_replied,
-    bg_replied_before_deadline: timeoutDetails.bg_replied_before_deadline,
+    bg_settled: timeoutDetails.bg_settled,
+    bg_settled_before_deadline: timeoutDetails.bg_settled_before_deadline,
     bg_reply_ms: timeoutDetails.bg_reply_ms,
     bg_reply: timeoutDetails.bg_reply,
     bg_reply_provider: timeoutDetails.bg_reply_provider,
-    bg_error: shortRedacted(bgError),
+    bg_error: redactReviewErrorText(bgError),
     bg_http_status: bgError ? httpStatusFrom(null, String(bgError)) || undefined : undefined,
     polls: timeoutDetails.polls,
     last_poll: timeoutDetails.last_poll,
-    last_poll_error: shortRedacted(timeoutDetails.last_poll_error),
+    last_poll_error: redactReviewErrorText(timeoutDetails.last_poll_error),
   };
 }
 

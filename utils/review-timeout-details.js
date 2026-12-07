@@ -6,6 +6,15 @@
  */
 
 /**
+ * The AI provider setting ('cloud' when unset).
+ * @returns {Promise<string>}
+ */
+export async function readAiProvider() {
+  const stored = await chrome.storage.local.get(['aiProvider']);
+  return stored.aiProvider || 'cloud';
+}
+
+/**
  * Short label for a background or poll response.
  * @param {object|null|undefined} resp
  * @returns {string}
@@ -25,8 +34,8 @@ export function describeReviewReply(resp) {
  */
 export function createReviewTimeoutTracker(startedAt, now = Date.now) {
   let reply = null;
-  let replied = false;
-  let replyMs = null;
+  let settled = false;
+  let settledMs = null;
   let polls = 0;
   let lastPoll = null;
   let lastPollError = null;
@@ -34,10 +43,15 @@ export function createReviewTimeoutTracker(startedAt, now = Date.now) {
   return {
     /** Call when the long REVIEW_* message resolves (null when Chrome dropped it). */
     recordReply(resp) {
-      if (replied) return;
-      replied = true;
+      if (settled) return;
+      settled = true;
       reply = resp ?? null;
-      replyMs = now() - startedAt;
+      settledMs = now() - startedAt;
+    },
+
+    /** True once the long message resolved, with an answer or because Chrome dropped it. */
+    get settled() {
+      return settled;
     },
 
     /** Call after each cache poll. */
@@ -48,17 +62,20 @@ export function createReviewTimeoutTracker(startedAt, now = Date.now) {
     },
 
     /**
-     * @param {{ aiProvider?: string|null, repliedBeforeDeadline: boolean }} extra
+     * bg_replied is true only for a real answer; a dropped message is bg_settled
+     * with bg_reply 'no_reply'.
+     * @param {{ aiProvider?: string|null, settledBeforeDeadline: boolean }} extra
      * @returns {object} timeout details for the failure report
      */
-    details({ aiProvider = null, repliedBeforeDeadline }) {
+    details({ aiProvider = null, settledBeforeDeadline }) {
       return {
         ai_provider: aiProvider || undefined,
         elapsed_ms: now() - startedAt,
-        bg_replied: replied,
-        bg_replied_before_deadline: repliedBeforeDeadline,
-        bg_reply_ms: replyMs ?? undefined,
-        bg_reply: replied ? describeReviewReply(reply) : 'none',
+        bg_replied: settled && reply != null,
+        bg_settled: settled,
+        bg_settled_before_deadline: settledBeforeDeadline,
+        bg_reply_ms: settledMs ?? undefined,
+        bg_reply: settled ? describeReviewReply(reply) : 'none',
         bg_reply_provider: reply?.provider || undefined,
         bg_error: reply && reply.success === false ? reply.error || undefined : undefined,
         polls,
