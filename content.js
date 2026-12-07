@@ -85,11 +85,11 @@ function reviewError(errorType, message, httpStatus) {
   return error;
 }
 
-/** AI provider setting for failure reports, or null when storage can't be read. */
+/** AI provider setting for failure reports, or null when it can't be read. */
 async function getAiProviderForReport() {
   try {
-    const stored = await chrome.storage.local.get(['aiProvider']);
-    return stored.aiProvider || 'cloud';
+    const { readAiProvider } = await import(chrome.runtime.getURL('utils/review-timeout-details.js'));
+    return await readAiProvider();
   } catch (_) {
     return null;
   }
