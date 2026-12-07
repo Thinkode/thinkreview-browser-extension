@@ -85,12 +85,24 @@ function reviewError(errorType, message, httpStatus) {
   return error;
 }
 
+/** AI provider setting for failure reports, or null when it can't be read. */
+async function getAiProviderForReport() {
+  try {
+    const { readAiProvider } = await import(chrome.runtime.getURL('utils/review-timeout-details.js'));
+    return await readAiProvider();
+  } catch (_) {
+    return null;
+  }
+}
+
 /**
  * Sends review_failed to GA4 and, for unexpected errors, a redacted notice to Honeybadger.
  * error_type and stage say why and where the review stopped.
  */
 async function trackReviewFailure(error, details) {
   let errorType = details.errorType || 'unknown';
+  const timeoutDetails = error?.timeoutDetails || null;
+  const aiProvider = timeoutDetails?.ai_provider || await getAiProviderForReport();
   try {
     const failureModule = await import(chrome.runtime.getURL('utils/review-failure.js'));
     if (!details.errorType) errorType = failureModule.classifyReviewError(error);
@@ -100,6 +112,8 @@ async function trackReviewFailure(error, details) {
       errorType,
       trigger: details.trigger,
       reviewMode: details.reviewMode,
+      aiProvider,
+      timeoutDetails,
       pageUrl: typeof location !== 'undefined' ? location.href : undefined
     });
   } catch (_) {
@@ -112,7 +126,12 @@ async function trackReviewFailure(error, details) {
     stage: details.stage,
     platform: details.platform || 'unknown',
     review_mode: details.reviewMode,
-    duration_ms: details.durationMs
+    duration_ms: details.durationMs,
+    ai_provider: aiProvider || undefined,
+    // Timeouts only: did the background answer, and with what (see utils/review-timeout-details.js).
+    bg_reply: timeoutDetails?.bg_reply,
+    bg_reply_ms: timeoutDetails?.bg_reply_ms,
+    polls: timeoutDetails?.polls
   });
 }
 
@@ -2638,7 +2657,9 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         );
         return; // Exit early, don't show error
       }
-      throw new Error(bgResponse?.error || 'Failed to review patch');
+      const bgError = new Error(bgResponse?.error || 'Failed to review patch');
+      if (bgResponse?.timeoutDetails) bgError.timeoutDetails = bgResponse.timeoutDetails;
+      throw bgError;
     }
 
     const data = bgResponse.data;

@@ -6,6 +6,8 @@
  * Cache polling is ThinkReview Cloud only (never Ollama / OpenRouter / self-hosted).
  */
 
+import { createReviewTimeoutTracker, readAiProvider } from './review-timeout-details.js';
+
 // Chrome MV3 often kills the SW / message port around 5–6 min. Wait this long
 // on REVIEW_PATCH_CODE before starting cache polls.
 const CHROME_SAFE_WAIT_MS = 4 * 60 * 1000;
@@ -18,11 +20,6 @@ const DEADLINE_MS = 15 * 60 * 1000;
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function isThinkReviewCloudProvider() {
-  const stored = await chrome.storage.local.get(['aiProvider']);
-  return (stored.aiProvider || 'cloud') === 'cloud';
 }
 
 function sendMessage(payload) {
@@ -51,15 +48,20 @@ function isTerminalReviewResponse(resp) {
 export async function requestPatchReviewFromBackground(payload) {
   // Same timestamp the backend uses to ignore older cached reviews.
   const startedAt = Date.now();
+  const tracker = createReviewTimeoutTracker(startedAt);
   let settled = null;
 
   const longReview = sendMessage({ type: 'REVIEW_PATCH_CODE', ...payload, startedAt }).then((resp) => {
+    tracker.recordReply(resp);
     if (settled == null && isTerminalReviewResponse(resp)) settled = resp;
     return resp;
   });
 
+  // Read after sending so the request isn't delayed; only used in the timeout report.
+  const aiProviderAtStart = readAiProvider().catch(() => null);
+
   while (settled == null && Date.now() - startedAt < DEADLINE_MS) {
-    if (Date.now() - startedAt < CHROME_SAFE_WAIT_MS || !(await isThinkReviewCloudProvider())) {
+    if (Date.now() - startedAt < CHROME_SAFE_WAIT_MS || (await readAiProvider()) !== 'cloud') {
       await wait(PRE_POLL_CHECK_MS);
       continue;
     }
@@ -70,6 +72,7 @@ export async function requestPatchReviewFromBackground(payload) {
       reviewFormat: payload.reviewFormat,
       startedAt,
     });
+    tracker.recordPoll(pollResp);
     if (pollResp?.success && pollResp.data?.status === 'success') {
       settled = pollResp;
       break;
@@ -82,7 +85,12 @@ export async function requestPatchReviewFromBackground(payload) {
   }
 
   if (settled) return settled;
+  const settledBeforeDeadline = tracker.settled;
   const late = await longReview;
   if (isTerminalReviewResponse(late)) return late;
-  return { success: false, error: 'Review timed out. Please try again.' };
+  return {
+    success: false,
+    error: 'Review timed out. Please try again.',
+    timeoutDetails: tracker.details({ aiProvider: await aiProviderAtStart, settledBeforeDeadline }),
+  };
 }

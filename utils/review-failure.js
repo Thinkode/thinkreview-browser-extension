@@ -136,11 +136,59 @@ export function isExpectedReviewError(errorType) {
   return EXPECTED_ERROR_TYPES.has(errorType);
 }
 
+// Longest raw error text kept in a timeout report.
+const MAX_REPORTED_ERROR_CHARS = 300;
+// API keys (sk-or-..., sk-...), bearer tokens and other long key-like strings.
+const KEY_LIKE = /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}|\bBearer\s+\S+|[A-Za-z0-9_+/=-]{32,}/gi;
+// JSON.parse errors quote the start of the text they failed on, which can be model output.
+const QUOTED_INPUT = /("[^"]*"\.\.\.|"[^"]*") is not valid JSON/g;
+
+/**
+ * Provider and backend error text with emails, URL paths, key-like strings and
+ * quoted parse input removed, cut to MAX_REPORTED_ERROR_CHARS.
+ * @param {unknown} text
+ * @returns {string|undefined}
+ */
+export function redactReviewErrorText(text) {
+  if (text == null || text === '') return undefined;
+  const redacted = redactSensitiveText(String(text))
+    .replace(QUOTED_INPUT, '[input] is not valid JSON')
+    .replace(KEY_LIKE, '[redacted]');
+  return redacted.length > MAX_REPORTED_ERROR_CHARS
+    ? `${redacted.slice(0, MAX_REPORTED_ERROR_CHARS)}…`
+    : redacted;
+}
+
+/**
+ * Timeout details from utils/review-timeout-details.js, safe to send:
+ * error text is redacted and shortened, and the HTTP status is pulled out.
+ * @param {object|null|undefined} timeoutDetails
+ * @returns {object}
+ */
+export function timeoutReportContext(timeoutDetails) {
+  if (!timeoutDetails || typeof timeoutDetails !== 'object') return {};
+  const bgError = timeoutDetails.bg_error;
+  return {
+    elapsed_ms: timeoutDetails.elapsed_ms,
+    bg_replied: timeoutDetails.bg_replied,
+    bg_settled: timeoutDetails.bg_settled,
+    bg_settled_before_deadline: timeoutDetails.bg_settled_before_deadline,
+    bg_reply_ms: timeoutDetails.bg_reply_ms,
+    bg_reply: timeoutDetails.bg_reply,
+    bg_reply_provider: timeoutDetails.bg_reply_provider,
+    bg_error: redactReviewErrorText(bgError),
+    bg_http_status: bgError ? httpStatusFrom(null, String(bgError)) || undefined : undefined,
+    polls: timeoutDetails.polls,
+    last_poll: timeoutDetails.last_poll,
+    last_poll_error: redactReviewErrorText(timeoutDetails.last_poll_error),
+  };
+}
+
 /**
  * Reports a review failure to Honeybadger unless it is an expected user/page state.
  * Each (stage, platform, error_type) combination gets its own Honeybadger error group.
  * @param {unknown} error
- * @param {{ stage: string, platform?: string|null, errorType: string, trigger?: string, reviewMode?: string, aiProvider?: string|null, pageUrl?: string }} details
+ * @param {{ stage: string, platform?: string|null, errorType: string, trigger?: string, reviewMode?: string, aiProvider?: string|null, timeoutDetails?: object|null, pageUrl?: string }} details
  * @returns {boolean} whether a notice was sent
  */
 export function reportReviewFailure(error, details) {
@@ -167,6 +215,7 @@ export function reportReviewFailure(error, details) {
       review_mode: details.reviewMode,
       ai_provider: details.aiProvider || undefined,
       page_url: PAGE_URL_ERROR_TYPES.has(errorType) ? pageUrlForReport(details.pageUrl) : undefined,
+      ...timeoutReportContext(details.timeoutDetails),
     },
   });
 }
