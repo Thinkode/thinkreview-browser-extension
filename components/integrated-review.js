@@ -625,6 +625,7 @@ async function createIntegratedReviewPanel(patchUrl) {
             <div id="review-scroll-main">
             <div id="review-prompt-container"></div>
             <div id="review-news-banner" class="thinkreview-news-banner gl-hidden gl-mb-4" role="region" aria-label="ThinkReview announcement"></div>
+            <div id="review-upgrade-line" class="thinkreview-upgrade-line gl-hidden gl-mb-4" role="region" aria-label="Your ThinkReview plan"></div>
             <div id="review-patch-size-banner" class="gl-mb-4 gl-hidden"></div>
             <div id="review-metrics-container" class="gl-mb-4"></div>
             <div id="review-severity-container" class="gl-mb-4 gl-hidden"></div>
@@ -1891,6 +1892,124 @@ function getThinkReviewNewsBannerCloudModule() {
  * Remote-config news banner above the metadata bar; dismiss persists per news `version`.
  * Non-blocking: callers must not await this so review UI is not delayed by the news HTTP call.
  */
+function trackUpgradePath(eventName, params) {
+  import(chrome.runtime.getURL('utils/analytics-service.js'))
+    .then((analyticsModule) => analyticsModule.trackUserAction(eventName, {
+      context: 'integrated_panel',
+      ...params
+    }))
+    .catch(() => {});
+}
+
+let upgradePathStorageWatched = false;
+
+/** Re-render the plan badge and upgrade line when fresh account data reaches storage. */
+function watchUpgradePathStorage() {
+  if (upgradePathStorageWatched) return;
+  upgradePathStorageWatched = true;
+  import(chrome.runtime.getURL('components/utils/upgrade-paths.js'))
+    .then(({ UPGRADE_PATH_STORAGE_KEYS }) => {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        if (UPGRADE_PATH_STORAGE_KEYS.some((key) => key in changes)) void refreshUpgradePaths();
+      });
+    })
+    .catch((error) => {
+      upgradePathStorageWatched = false;
+      dbgWarn('Could not watch account data for the upgrade line:', error);
+    });
+}
+
+let upgradeLineImpressionKey = null;
+
+/**
+ * Plan badge in the header, and one line under the news banner that says where the account
+ * can go next (starter credits left and the first-month offer, or the next plan up).
+ * Non-blocking: callers must not await this, it may fetch the offer from the server.
+ */
+async function refreshUpgradePaths() {
+  const line = document.getElementById('review-upgrade-line');
+  const label = document.getElementById('review-subscription-label');
+  try {
+    const paths = await import(chrome.runtime.getURL('components/utils/upgrade-paths.js'));
+    const [{ badge, path }, dismissed] = await Promise.all([
+      paths.readUpgradeState(),
+      paths.readUpgradeLineDismissals()
+    ]);
+
+    if (label) {
+      label.replaceChildren();
+      label.className = 'thinkreview-header-subscription thinkreview-header-subscription-' + badge.slug;
+      // Accounts without a plan get the offer as the badge itself.
+      if (badge.plan === 'free' && path) {
+        const chip = document.createElement('a');
+        chip.href = path.url;
+        chip.target = '_blank';
+        chip.rel = 'noopener noreferrer';
+        chip.className = 'thinkreview-header-upgrade-chip';
+        chip.textContent = path.cta;
+        chip.setAttribute('aria-label', `${path.cta}. You are on the free plan.`);
+        chip.addEventListener('click', (event) => {
+          event.stopPropagation();
+          trackUpgradePath('upgrade_button_clicked', { surface: 'header_chip', screen_variant: path.kind, url: path.url });
+        });
+        label.classList.add('thinkreview-header-subscription-offer');
+        label.appendChild(chip);
+      } else {
+        label.textContent = badge.label;
+      }
+    }
+
+    if (!line) return;
+    line.replaceChildren();
+    line.classList.add('gl-hidden');
+    if (!paths.shouldShowUpgradeLine(path, dismissed)) return;
+
+    const inner = document.createElement('div');
+    inner.className = 'thinkreview-upgrade-line-inner';
+    if (path.urgent) inner.classList.add('is-urgent');
+
+    const text = document.createElement('div');
+    text.className = 'thinkreview-upgrade-line-text';
+    text.textContent = path.message;
+
+    const cta = document.createElement('a');
+    cta.href = path.url;
+    cta.target = '_blank';
+    cta.rel = 'noopener noreferrer';
+    cta.className = 'thinkreview-upgrade-line-cta';
+    cta.textContent = path.cta;
+    cta.addEventListener('click', () => {
+      trackUpgradePath('upgrade_button_clicked', { surface: 'post_review', screen_variant: path.kind, url: path.url });
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'thinkreview-upgrade-line-close';
+    closeBtn.setAttribute('aria-label', 'Hide this for a few days');
+    closeBtn.textContent = '\u00d7';
+    closeBtn.addEventListener('click', () => {
+      line.replaceChildren();
+      line.classList.add('gl-hidden');
+      void paths.dismissUpgradeLine(path.kind);
+      trackUpgradePath('upgrade_line_dismissed', { surface: 'post_review', screen_variant: path.kind });
+    });
+
+    inner.append(text, cta, closeBtn);
+    line.appendChild(inner);
+    line.classList.remove('gl-hidden');
+
+    // One impression per kind and message, not one per storage change.
+    const impressionKey = `${path.kind}|${path.message}`;
+    if (upgradeLineImpressionKey !== impressionKey) {
+      upgradeLineImpressionKey = impressionKey;
+      trackUpgradePath('upgrade_impression', { surface: 'post_review', screen_variant: path.kind });
+    }
+  } catch (error) {
+    dbgWarn('Upgrade line failed:', error);
+  }
+}
+
 async function refreshThinkReviewNewsBanner() {
   const el = document.getElementById('review-news-banner');
   if (!el) return;
@@ -2546,19 +2665,17 @@ async function displayIntegratedReview(
 
   const subscriptionLabel = document.getElementById('review-subscription-label');
   if (subscriptionLabel) {
+    // Shown at once from what is stored; refreshUpgradePaths() then adds the offer, if any.
     const raw = (subscriptionTypeForDisplay ?? '').toString().trim().toLowerCase();
-    let displayName = 'Free';
-    if (raw && !raw.includes('free')) {
-      if (raw === 'lite') displayName = 'Lite';
-      else if (raw === 'teams') displayName = 'Teams';
-      else if (raw === 'professional') displayName = 'Professional';
-    }
+    const known = { basic: 'Basic', lite: 'Lite', teams: 'Teams', professional: 'Professional', premium: 'Professional' };
+    const displayName = known[raw] || 'Free';
     subscriptionLabel.textContent = displayName;
-    const slug = displayName.toLowerCase();
-    subscriptionLabel.className = 'thinkreview-header-subscription thinkreview-header-subscription-' + slug;
+    subscriptionLabel.className = 'thinkreview-header-subscription thinkreview-header-subscription-' + displayName.toLowerCase();
   }
 
   void refreshThinkReviewNewsBanner();
+  void refreshUpgradePaths();
+  watchUpgradePathStorage();
 
   // Render patch size / metadata banner (Ollama-specific bar vs cloud bar)
   if (patchSizeBanner) {

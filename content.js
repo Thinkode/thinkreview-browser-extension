@@ -1225,6 +1225,20 @@ const BUILTIN_LIMIT_SCREEN_FALLBACKS = {
       sectionOrder: ['plans', 'packs', 'rewards'],
       packsHeading: 'Or buy review credits without upgrading'
     },
+    basic: {
+      kicker: 'Monthly limit',
+      title: 'Monthly Review Limit Reached',
+      body: "You've used {reviewCount} of {monthlyLimit} Basic credits this month. Credits reset on {resetDate}. Go Lite for a larger pool, or top up instantly.",
+      bodyFallback: "You've used all your Basic credits this month. Upgrade to Lite or top up with credit packs.",
+      plansHeading: 'Upgrade for more credits',
+      plansDescription: 'Lite and Professional give you a larger monthly pool, flagship AI models and Giant PR analysis',
+      planIds: ['lite', 'professional'],
+      showCreditPacks: true,
+      showRewards: false,
+      showTip: true,
+      sectionOrder: ['plans', 'packs'],
+      packsHeading: 'Or buy review credits without upgrading'
+    },
     lite: {
       kicker: 'Monthly limit',
       title: 'Monthly Review Limit Reached',
@@ -1281,6 +1295,20 @@ const BUILTIN_LIMIT_SCREEN_FALLBACKS = {
       showRewards: true,
       showTip: true,
       sectionOrder: ['packs', 'plans', 'rewards'],
+      packsHeading: 'Buy review credits to keep reviewing now'
+    },
+    basic: {
+      kicker: 'Daily burst limit',
+      title: 'Daily Burst Limit Reached',
+      body: "You've used {todayCount} of today's {dailyCap} review credits. Your monthly credits are safe and this daily limit resets {dailyResetLabel}. Upgrade for a higher daily capacity, or buy credits to keep reviewing now.",
+      bodyFallback: "You've reached today's burst limit. Your monthly credits are safe. Upgrade or buy additional credits to keep reviewing.",
+      plansHeading: 'Upgrade for a higher daily capacity',
+      plansDescription: 'Lite raises your daily capacity and monthly pool. Professional unlocks the most powerful models.',
+      planIds: ['lite', 'professional'],
+      showCreditPacks: true,
+      showRewards: false,
+      showTip: true,
+      sectionOrder: ['packs', 'plans'],
       packsHeading: 'Buy review credits to keep reviewing now'
     },
     lite: {
@@ -1346,7 +1374,7 @@ const BUILTIN_LIMIT_SCREEN_FALLBACKS = {
 
 function normalizeUpgradePlanKey(value) {
   const key = String(value || '').trim().toLowerCase();
-  if (key === 'lite' || key === 'professional' || key === 'teams' || key === 'free') return key;
+  if (key === 'basic' || key === 'lite' || key === 'professional' || key === 'teams' || key === 'free') return key;
   return null;
 }
 
@@ -1812,7 +1840,9 @@ async function showUpgradeMessage(
         : 0;
       const meterLabel = isBurstLimit
         ? `${meterUsed} / ${meterTotal} review credits used today`
-        : `${meterUsed} / ${meterTotal} review credits used this month${resetDateLabel ? ` · resets ${resetDateLabel}` : ''}`;
+        : limitDetails?.quotaKind === 'starter'
+          ? `${meterUsed} / ${meterTotal} starter credits used`
+          : `${meterUsed} / ${meterTotal} review credits used this month${resetDateLabel ? ` · resets ${resetDateLabel}` : ''}`;
       const meterHtml = showUsageMeter
         ? `<div class="upgrade-prompt-meter" aria-hidden="true"><div class="upgrade-prompt-meter-fill" style="width:${usagePct}%"></div></div>
            <div class="upgrade-prompt-meter-label">${meterLabel}</div>`

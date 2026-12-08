@@ -228,3 +228,28 @@ describe('markDailyCapExhausted', () => {
     expect(global.chrome.storage.local.set).not.toHaveBeenCalled();
   });
 });
+
+describe('starter credits meter', () => {
+  test('a one-time pool has its own title and no reset date', () => {
+    const usage = resolveCreditsUsage({
+      monthReviewCount: 4,
+      reviewQuota: { monthlyLimit: 10, quotaKind: 'starter', resetsAt: PAST }
+    });
+    expect(usage).toMatchObject({ used: 4, limit: 10, resetsAt: null, title: 'Starter credits', resetText: 'One-time credits' });
+
+    const meter = createCreditsUsageMeter();
+    renderCreditsUsageMeter(meter, usage);
+    expect(meter.querySelector('.thinkreview-settings-usage-title').textContent).toBe('Starter credits');
+    expect(meter.querySelector('.thinkreview-settings-usage-reset').textContent).toBe('One-time credits');
+
+    // The same meter goes back to the monthly wording once the account has a plan.
+    renderCreditsUsageMeter(meter, resolveCreditsUsage({ monthReviewCount: 4, reviewQuota: { monthlyLimit: 80, resetsAt: FUTURE } }));
+    expect(meter.querySelector('.thinkreview-settings-usage-title').textContent).toBe('Credits this month');
+  });
+
+  test('the daily meter keeps its own title', () => {
+    const daily = createDailyCapMeter();
+    renderCreditsUsageMeter(daily, { used: 1, limit: 5, resetText: 'Resets tomorrow' });
+    expect(daily.querySelector('.thinkreview-settings-usage-title').textContent).toBe('Credits today');
+  });
+});
