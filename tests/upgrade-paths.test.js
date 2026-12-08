@@ -1,9 +1,11 @@
+import { jest } from '@jest/globals';
 import {
   PORTAL_SUBSCRIPTION_URL,
   normalizePlan,
   planBadge,
   starterCredits,
   basicOfferFromConfig,
+  loadBasicOffer,
   resolveUpgradePath,
   shouldShowUpgradeLine
 } from '../components/utils/upgrade-paths.js';
@@ -128,5 +130,30 @@ describe('line after a review', () => {
   test('never for Lite subscribers or accounts with nothing to upgrade to', () => {
     expect(shouldShowUpgradeLine(resolveUpgradePath(sub('Lite')), {}, NOW)).toBe(false);
     expect(shouldShowUpgradeLine(null, {}, NOW)).toBe(false);
+  });
+});
+
+describe('offer cache', () => {
+  test('an offer fetched for one account is not handed to another', async () => {
+    const calls = [];
+    const cloudUrl = new URL('./fixtures/fake-cloud-service.js', import.meta.url).href;
+    globalThis.__fakeUpgradeConfig = (email) => {
+      calls.push(email);
+      return { plans: [{ id: 'basic', ctaText: 'Start for $1', tagline: 'x', checkoutUrl: `https://example.com/checkout?for=${encodeURIComponent(email)}` }] };
+    };
+    globalThis.chrome = { runtime: { getURL: jest.fn(() => cloudUrl) } };
+
+    const first = await loadBasicOffer('a@example.com');
+    const again = await loadBasicOffer('A@Example.com ');
+    const other = await loadBasicOffer('b@example.com');
+
+    expect(first.url).toContain('a%40example.com');
+    expect(again).toBe(first);
+    expect(other.url).toContain('b%40example.com');
+    expect(calls).toEqual(['a@example.com', 'b@example.com']);
+    expect(await loadBasicOffer(null)).toBeNull();
+
+    delete globalThis.chrome;
+    delete globalThis.__fakeUpgradeConfig;
   });
 });

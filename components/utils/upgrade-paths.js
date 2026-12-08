@@ -9,9 +9,6 @@
  */
 
 export const PORTAL_SUBSCRIPTION_URL = 'https://portal.thinkreview.dev/subscription';
-/** The portal starts Basic checkout from this link once the account is signed in. */
-export const BASIC_CHECKOUT_PORTAL_URL = `${PORTAL_SUBSCRIPTION_URL}?plan=basic&interval=monthly`;
-
 export const UPGRADE_PATH_STORAGE_KEYS = [
   'userSubscriptionData',
   'reviewQuota',
@@ -69,6 +66,8 @@ function formatCredits(value) {
 
 /**
  * One-time starter credits of an account without a plan.
+ * For these accounts the server sends `monthReviewCount` as the credits used since the
+ * account was created (the starter period never rolls over), so it is the usage to subtract.
  * @returns {{ left: number, limit: number }|null} null when the account is not on starter credits
  */
 export function starterCredits(stored) {
@@ -201,26 +200,30 @@ export async function dismissUpgradeLine(kind, now = Date.now()) {
   }
 }
 
-let basicOfferPromise = null;
-let basicOfferFetchedAt = 0;
+/** Per account: the offer link is signed for one email and must never be shown to another. */
+const basicOfferCache = new Map();
 const OFFER_CACHE_MS = 10 * 60 * 1000;
 
 /**
- * The Basic offer from the server, fetched at most every ten minutes per page.
+ * The Basic offer from the server, fetched at most every ten minutes per account.
  * Never rejects: null means "no offer known", and callers fall back to the plans page.
  * @param {string|null} email
  * @returns {Promise<{ cta: string, line: string, url: string }|null>}
  */
 export function loadBasicOffer(email) {
   if (!email) return Promise.resolve(null);
+  const key = String(email).trim().toLowerCase();
   const now = Date.now();
-  if (basicOfferPromise && now - basicOfferFetchedAt < OFFER_CACHE_MS) return basicOfferPromise;
-  basicOfferFetchedAt = now;
-  basicOfferPromise = import(chrome.runtime.getURL('services/cloud-service.js'))
+  const cached = basicOfferCache.get(key);
+  if (cached && now - cached.at < OFFER_CACHE_MS) return cached.promise;
+  const promise = import(chrome.runtime.getURL('services/cloud-service.js'))
     .then((module) => module.CloudService.getUpgradePromptConfig(email))
     .then((config) => basicOfferFromConfig(config))
     .catch(() => null);
-  return basicOfferPromise;
+  // Only the signed-in account's offer is kept.
+  basicOfferCache.clear();
+  basicOfferCache.set(key, { at: now, promise });
+  return promise;
 }
 
 /** The signed-in account's email from storage, or null. */
