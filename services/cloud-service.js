@@ -1181,7 +1181,9 @@ export class CloudService {
             typeof data.purchasedReviewCredits === 'number'
               ? data.purchasedReviewCredits
               : Number(data.purchasedReviewCredits) || 0,
-          enabledReviewAgents: Array.isArray(data.enabledReviewAgents) ? data.enabledReviewAgents : []
+          enabledReviewAgents: Array.isArray(data.enabledReviewAgents) ? data.enabledReviewAgents : [],
+          // Whether the account can still have a plan's first-period offer. The server decides.
+          introOfferEligible: data.introOfferEligible === true
         };
       } else {
         throw new Error('Invalid response from server');

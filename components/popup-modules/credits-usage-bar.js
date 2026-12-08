@@ -12,6 +12,9 @@ import { isToday } from '../../utils/date-utils.js';
 
 const STORAGE_KEYS = ['monthReviewCount', 'todayReviewCount', 'lastReviewDate', 'reviewQuota'];
 const WARN_RATIO = 0.8;
+const MONTHLY_TITLE = 'Credits this month';
+const MONTHLY_ARIA_LABEL = 'Review credits used this month';
+const STARTER_TITLE = 'Starter credits';
 
 function toFiniteNumber(value) {
   const n = Number(value);
@@ -33,7 +36,9 @@ function formatResetDate(resetsAt) {
 /**
  * Resolve usage from stored values. When the stored reset time has passed, the month
  * rolled over since the last refresh, so usage is treated as 0 until the next refresh.
- * @returns {{used: number, limit: number, resetsAt: string|null}|null}
+ * Starter credits (reviewQuota.quotaKind 'starter') are a one-time pool: they never reset,
+ * and the meter says so.
+ * @returns {{used: number, limit: number, resetsAt: string|null, title?: string, ariaLabel?: string, resetText?: string}|null}
  */
 export function resolveCreditsUsage(stored) {
   const limit = toFiniteNumber(stored?.reviewQuota?.monthlyLimit);
@@ -41,6 +46,17 @@ export function resolveCreditsUsage(stored) {
 
   let used = toFiniteNumber(stored?.monthReviewCount);
   if (used === null || used < 0) used = 0;
+
+  if (stored?.reviewQuota?.quotaKind === 'starter') {
+    return {
+      used,
+      limit,
+      resetsAt: null,
+      title: STARTER_TITLE,
+      ariaLabel: 'Starter review credits used',
+      resetText: 'One-time credits'
+    };
+  }
 
   const resetsAt = stored?.reviewQuota?.resetsAt || null;
   const resetTime = resetsAt ? new Date(resetsAt).getTime() : NaN;
@@ -109,8 +125,8 @@ function createUsageMeter({ title, ariaLabel, variant }) {
 /** Monthly pool meter. */
 export function createCreditsUsageMeter() {
   return createUsageMeter({
-    title: 'Credits this month',
-    ariaLabel: 'Review credits used this month'
+    title: MONTHLY_TITLE,
+    ariaLabel: MONTHLY_ARIA_LABEL
   });
 }
 
@@ -139,12 +155,18 @@ export function renderCreditsUsageMeter(meter, usage) {
   const { used, limit, resetsAt, resetText } = usage;
   const ratio = Math.min(Math.max(used / limit, 0), 1);
 
+  // The monthly meter doubles as the starter meter; a meter without `title` keeps its own.
+  const titleEl = meter.querySelector('.thinkreview-settings-usage-title');
+  const isMonthlyMeter = !meter.classList.contains('thinkreview-settings-usage-daily');
+  if (titleEl && isMonthlyMeter) titleEl.textContent = usage.title || MONTHLY_TITLE;
+
   const track = meter.querySelector('.thinkreview-settings-usage-track');
   const fill = meter.querySelector('.thinkreview-settings-usage-fill');
   const value = meter.querySelector('.thinkreview-settings-usage-value');
   const reset = meter.querySelector('.thinkreview-settings-usage-reset');
 
   if (track) {
+    if (isMonthlyMeter) track.setAttribute('aria-label', usage.ariaLabel || MONTHLY_ARIA_LABEL);
     track.setAttribute('aria-valuemin', '0');
     track.setAttribute('aria-valuemax', String(limit));
     track.setAttribute('aria-valuenow', String(Math.min(used, limit)));

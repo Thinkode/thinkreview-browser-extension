@@ -42,6 +42,10 @@ function _mcpIconSvg() {
   return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M2 12h6"/><path d="M16 12h6"/><path d="m8 6 4-4 4 4"/><path d="m8 18 4 4 4-4"/><path d="m6 8-4 4 4 4"/><path d="m18 8 4 4-4 4"/></svg>`;
 }
 
+function _upgradeIconSvg() {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>`;
+}
+
 function _usageIconSvg() {
   return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>`;
 }
@@ -515,6 +519,31 @@ export async function mountPanelSettingsMenu(settingsButton, options = {}) {
     iconHtml: _mcpIconSvg(),
     isExternal: true
   });
+  // The account's next step up. Hidden until the account data says there is one.
+  const upgradeRow = _createMenuRow({
+    id: 'upgrade',
+    label: 'Upgrade',
+    value: null,
+    iconHtml: _upgradeIconSvg(),
+    isExternal: true
+  });
+  upgradeRow.hidden = true;
+  const refreshUpgradeRow = async () => {
+    try {
+      const paths = await import(chrome.runtime.getURL('components/utils/upgrade-paths.js'));
+      const { path } = await paths.readUpgradeState();
+      upgradeRow.hidden = !path;
+      if (!path) return;
+      const labelEl = upgradeRow.querySelector('.thinkreview-settings-menu-item-label');
+      if (labelEl) labelEl.textContent = path.cta;
+      upgradeRow.dataset.upgradeUrl = path.url;
+      upgradeRow.dataset.upgradeKind = path.kind;
+    } catch (_) {
+      upgradeRow.hidden = true;
+    }
+  };
+  void refreshUpgradeRow();
+  main.appendChild(upgradeRow);
   main.appendChild(buyCreditsRow);
   main.appendChild(usageRow);
   main.appendChild(agentsRow);
@@ -742,6 +771,18 @@ export async function mountPanelSettingsMenu(settingsButton, options = {}) {
       await _trackSettingsMenu('settings_menu_buy_credits_clicked');
       await _trackSettingsMenu('upgrade_impression', { surface: 'gear' });
       await _openSubmenu('buy-credits');
+      return;
+    }
+    if (action === 'upgrade') {
+      const url = item.dataset.upgradeUrl;
+      if (!url) return;
+      await _trackSettingsMenu('upgrade_button_clicked', {
+        surface: 'gear',
+        screen_variant: item.dataset.upgradeKind || null,
+        url
+      });
+      _closeAll();
+      window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
     if (PORTAL_LINKS[action]) {
