@@ -1569,7 +1569,13 @@ async function handleLogout(sendResponse) {
       'userData',
       EXTENSION_AUTH_TOKEN_KEY,
       'authSource',
-      'lastSynced'
+      'lastSynced',
+      // The account's usage and offer: the next account must not inherit them.
+      'monthReviewCount',
+      'todayReviewCount',
+      'lastReviewDate',
+      'reviewQuota',
+      'introOfferEligible'
     ]);
     sendResponse({ success: true });
   } catch (error) {

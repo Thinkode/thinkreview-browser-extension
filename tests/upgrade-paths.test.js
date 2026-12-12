@@ -157,3 +157,21 @@ describe('offer cache', () => {
     delete globalThis.__fakeUpgradeConfig;
   });
 });
+
+describe('offer fetch failures', () => {
+  test('a failed fetch is tried again on the next call', async () => {
+    let calls = 0;
+    const cloudUrl = new URL('./fixtures/fake-cloud-service.js', import.meta.url).href;
+    globalThis.__fakeUpgradeConfig = () => {
+      calls += 1;
+      if (calls === 1) throw new Error('network down');
+      return { plans: [{ id: 'basic', ctaText: 'Start for $1', tagline: 'x', checkoutUrl: 'https://example.com/c' }] };
+    };
+    globalThis.chrome = { runtime: { getURL: jest.fn(() => cloudUrl) } };
+    expect(await loadBasicOffer('retry@example.com')).toBeNull();
+    expect((await loadBasicOffer('retry@example.com')).cta).toBe('Start for $1');
+    expect(calls).toBe(2);
+    delete globalThis.chrome;
+    delete globalThis.__fakeUpgradeConfig;
+  });
+});

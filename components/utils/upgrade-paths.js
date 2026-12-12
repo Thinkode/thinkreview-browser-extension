@@ -219,7 +219,11 @@ export function loadBasicOffer(email) {
   const promise = import(chrome.runtime.getURL('services/cloud-service.js'))
     .then((module) => module.CloudService.getUpgradePromptConfig(email))
     .then((config) => basicOfferFromConfig(config))
-    .catch(() => null);
+    .catch(() => {
+      // A failed fetch is not kept: the next refresh tries again.
+      if (basicOfferCache.get(key)?.promise === promise) basicOfferCache.delete(key);
+      return null;
+    });
   // Only the signed-in account's offer is kept.
   basicOfferCache.clear();
   basicOfferCache.set(key, { at: now, promise });

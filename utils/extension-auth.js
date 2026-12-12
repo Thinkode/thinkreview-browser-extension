@@ -8,6 +8,12 @@ const SESSION_STORAGE_KEYS = [
   'oauth_user',
   'authSource',
   'lastSynced',
+  // The account's usage and offer belong to the session: the next account must not inherit them.
+  'monthReviewCount',
+  'todayReviewCount',
+  'lastReviewDate',
+  'reviewQuota',
+  'introOfferEligible',
 ];
 
 export class AuthExpiredError extends Error {
