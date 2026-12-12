@@ -478,7 +478,9 @@ export class CloudService {
             dailyCap: errorData.dailyCap ?? errorData.burstLimit ?? null,
             burstLimit: errorData.dailyCap ?? errorData.burstLimit ?? null,
             todayCount: errorData.todayCount ?? null,
-            planType: errorData.planType || null
+            planType: errorData.planType || null,
+            // 'starter' when the block is the one-time starter credits.
+            quotaKind: errorData.quotaKind || 'monthly'
           };
           throw limitError;
         }
@@ -766,7 +768,9 @@ export class CloudService {
                 dailyCap: errorData.dailyCap ?? errorData.burstLimit ?? null,
                 burstLimit: errorData.dailyCap ?? errorData.burstLimit ?? null,
                 todayCount: errorData.todayCount ?? null,
-                planType: errorData.planType || null
+                planType: errorData.planType || null,
+                // 'starter' when the block is the one-time starter credits.
+                quotaKind: errorData.quotaKind || 'monthly'
               };
               originalError.rateLimitMessage = 'Daily review limit exceeded';
             }

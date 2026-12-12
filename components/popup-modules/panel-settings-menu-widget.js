@@ -720,6 +720,11 @@ export async function mountPanelSettingsMenu(settingsButton, options = {}) {
     if (ideVal) ideVal.textContent = getIdeAssistRowLabel(currentIde);
     _syncAutoStartToggleUI(autoStartRow, currentAutoStart);
     if (textSizeVal) textSizeVal.textContent = getPanelTextSizeLabel(currentTextSize);
+    // Usage can change while the menu is closed (a review just ran): read it again on open,
+    // so the meters never show the count from before the last review.
+    void creditsUsageMod.refreshCreditsUsageMeter(creditsUsageMeter);
+    void creditsUsageMod.refreshDailyCapMeter(dailyCapMeter);
+    void refreshUpgradeRow();
 
     _positionMainMenu(main, settingsButton);
     main.style.display = 'block';

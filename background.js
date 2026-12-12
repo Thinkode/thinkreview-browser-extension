@@ -18,6 +18,7 @@ import { dbgLog, dbgWarn, dbgError } from './utils/logger.js';
 import { trackUserActionSafe } from './utils/analytics-service.js';
 import { getThinkReviewAuthHeaders, EXTENSION_AUTH_TOKEN_KEY, isAuthExpiredError, isCurrentExtensionToken, handleUnauthorizedResponse, AuthExpiredError } from './utils/extension-auth.js';
 import { hasOpenRouterHostPermission } from './utils/openrouter-permissions.js';
+import { freshUserDataToStore, USAGE_KEYS } from './utils/user-data-freshness.js';
 import { assertSelfHostedGatewayReady } from './utils/enterprise-gateway.js';
 import { fetchPatchContent } from './services/bitbucket-api.js';
 import { createContentScriptRecovery } from './utils/content-script-recovery.js';
@@ -724,7 +725,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }
             }
             const userData = await CloudService.refreshUserData();
-            const toStore = { ...userData };
+            // An answer older than what is stored must not move the usage counts back.
+            const toStore = freshUserDataToStore(userData, await chrome.storage.local.get(USAGE_KEYS));
             if (email) {
               const subscriptionData = await CloudService.getUserSubscriptionData(email);
               if (subscriptionData) toStore.userSubscriptionData = subscriptionData;
@@ -846,7 +848,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }
             }
             const userData = await CloudService.refreshUserData();
-            const toStore = { ...userData };
+            // An answer older than what is stored must not move the usage counts back.
+            const toStore = freshUserDataToStore(userData, await chrome.storage.local.get(USAGE_KEYS));
             if (email) {
               const subscriptionData = await CloudService.getUserSubscriptionData(email);
               if (subscriptionData) toStore.userSubscriptionData = subscriptionData;
@@ -1367,7 +1370,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           todayReviewCount: userData?.todayReviewCount,
           hasSubscriptionData: !!subscriptionData
         });
-        const toStore = { ...userData };
+        // An answer older than what is stored must not move the usage counts back.
+        const toStore = freshUserDataToStore(userData, await chrome.storage.local.get(USAGE_KEYS));
         if (subscriptionData) toStore.userSubscriptionData = subscriptionData;
         chrome.storage.local.set(toStore, () => {
           dbgLog('Local storage updated with user data and subscription data');
