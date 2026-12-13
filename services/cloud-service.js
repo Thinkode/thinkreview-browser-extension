@@ -478,7 +478,9 @@ export class CloudService {
             dailyCap: errorData.dailyCap ?? errorData.burstLimit ?? null,
             burstLimit: errorData.dailyCap ?? errorData.burstLimit ?? null,
             todayCount: errorData.todayCount ?? null,
-            planType: errorData.planType || null
+            planType: errorData.planType || null,
+            // 'starter' when the block is the one-time starter credits.
+            quotaKind: errorData.quotaKind || 'monthly'
           };
           throw limitError;
         }
@@ -766,7 +768,9 @@ export class CloudService {
                 dailyCap: errorData.dailyCap ?? errorData.burstLimit ?? null,
                 burstLimit: errorData.dailyCap ?? errorData.burstLimit ?? null,
                 todayCount: errorData.todayCount ?? null,
-                planType: errorData.planType || null
+                planType: errorData.planType || null,
+                // 'starter' when the block is the one-time starter credits.
+                quotaKind: errorData.quotaKind || 'monthly'
               };
               originalError.rateLimitMessage = 'Daily review limit exceeded';
             }
@@ -1181,7 +1185,9 @@ export class CloudService {
             typeof data.purchasedReviewCredits === 'number'
               ? data.purchasedReviewCredits
               : Number(data.purchasedReviewCredits) || 0,
-          enabledReviewAgents: Array.isArray(data.enabledReviewAgents) ? data.enabledReviewAgents : []
+          enabledReviewAgents: Array.isArray(data.enabledReviewAgents) ? data.enabledReviewAgents : [],
+          // Whether the account can still have a plan's first-period offer. The server decides.
+          introOfferEligible: data.introOfferEligible === true
         };
       } else {
         throw new Error('Invalid response from server');
