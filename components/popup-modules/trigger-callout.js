@@ -5,6 +5,8 @@
  * host that still needs connecting. Without it these states are only visible inside the panel.
  */
 
+import { getActiveTriggerElement } from './trigger-resolver.js';
+
 const CALLOUT_ID = 'thinkreview-trigger-callout';
 const SNOOZE_STORAGE_KEY = 'thinkreviewCalloutSnoozedUntil';
 const SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -60,12 +62,8 @@ export function getCalloutCopy(kind, details = {}) {
 
 function handleResize() {
   const callout = document.getElementById(CALLOUT_ID);
-  const trigger = getTrigger();
+  const trigger = getActiveTriggerElement();
   if (callout && trigger) positionCallout(callout, trigger);
-}
-
-function getTrigger() {
-  return document.getElementById('code-review-btn') || document.getElementById('thinkreview-sidebar-tab');
 }
 
 async function isSnoozed(kind) {
@@ -123,7 +121,7 @@ export async function showTriggerCallout(kind, { details, onAction, onEvent } = 
   const copy = getCalloutCopy(kind, details);
   if (!copy || await isSnoozed(kind)) return false;
 
-  const trigger = getTrigger();
+  const trigger = getActiveTriggerElement();
   if (version !== calloutVersion || !trigger) return false;
 
   const callout = document.createElement('div');

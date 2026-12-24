@@ -2622,7 +2622,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           dbgLog('Failed to dismiss loading UI after auto review skip:', error);
         }
         if (decision.reason === 'patch-too-large') {
-          showTriggerCallout('large_pr', { patchSize: decision.details?.patchSize, platform });
+          noteWhenAutomatic('large_pr', { patchSize: decision.details?.patchSize, platform });
         }
         return;
       }
