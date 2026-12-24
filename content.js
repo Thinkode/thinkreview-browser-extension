@@ -53,6 +53,50 @@ function trackAnalytics(eventName, params) {
     .catch(() => {});
 }
 
+const TRIGGER_CALLOUT_MODULE = 'components/popup-modules/trigger-callout.js';
+
+/**
+ * Shows a note beside the collapsed tab when a review cannot start by itself.
+ * Does nothing while the panel is open, where the same message is already visible.
+ * @param {'sign_in'|'large_pr'|'connect'} kind
+ * @param {{ patchSize?: number, platform?: string }} [details]
+ */
+async function showTriggerCallout(kind, details = {}) {
+  const isCollapsed = () => {
+    const panel = document.getElementById('gitlab-mr-integrated-review');
+    return !!panel && panel.classList.contains('thinkreview-panel-minimized-to-button');
+  };
+  const session = reviewSessionId;
+  try {
+    const calloutModule = await import(chrome.runtime.getURL(TRIGGER_CALLOUT_MODULE));
+    if (session !== reviewSessionId || !isSupportedPage() || !isCollapsed()) return;
+    await calloutModule.showTriggerCallout(kind, {
+      details,
+      onAction: () => {
+        if (isCollapsed()) toggleReviewPanel();
+        // The note already said "Sign in", so go straight there instead of asking twice.
+        if (kind === 'sign_in') document.querySelector('#review-login-prompt .thinkreview-signin-button')?.click();
+      },
+      onEvent: (event) => trackAnalytics(`trigger_callout_${event}`, {
+        context: 'trigger_callout',
+        kind,
+        platform: details.platform || getCurrentPlatform() || 'unknown'
+      })
+    });
+  } catch (error) {
+    dbgWarn('Failed to show trigger callout:', error);
+  }
+}
+
+async function hideTriggerCallout() {
+  try {
+    const calloutModule = await import(chrome.runtime.getURL(TRIGGER_CALLOUT_MODULE));
+    calloutModule.hideTriggerCallout();
+  } catch {
+    // Nothing to hide if the module never loaded
+  }
+}
+
 function setAnalyticsContext(partial) {
   import(chrome.runtime.getURL('utils/analytics-service.js'))
     .then((m) => m.setAnalyticsContext(partial || {}))
@@ -711,6 +755,7 @@ async function checkAndTriggerReviewForNewPR() {
       clearTimeout(pendingAutoReviewTimeoutId);
       pendingAutoReviewTimeoutId = null;
     }
+    await hideTriggerCallout();
     // Hide score popup when navigating to a non-PR page
     try {
       const scorePopupModule = await import(chrome.runtime.getURL('components/popup-modules/score-popup.js'));
@@ -781,6 +826,7 @@ async function checkAndTriggerReviewForNewPR() {
     
     // Invalidate any in-flight review from the previous PR and cancel a pending auto-start
     reviewSessionId += 1;
+    await hideTriggerCallout();
     isReviewInProgress = false;
     pendingManualReview = null;
     if (pendingAutoReviewTimeoutId != null) {
@@ -2251,6 +2297,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   // Set flag to indicate review is in progress; capture session for PR-nav invalidation
   isReviewInProgress = true;
   const sessionAtStart = reviewSessionId;
+  await hideTriggerCallout();
   
   // Show loading indicator on button if panel is minimized
   try {
@@ -2284,6 +2331,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         // Silently fail if module not available
       }
       showLoginPrompt();
+      if (isAutoTriggered) showTriggerCallout('sign_in');
       return;
     }
 
@@ -2358,6 +2406,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             stage: 'precheck'
           });
           const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
+          if (isAutoTriggered) showTriggerCallout('connect', { platform: 'azure' });
           if (shown) return;
           throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
         }
@@ -2454,6 +2503,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             dbgWarn('Failed to show Bitbucket integration prompt:', e);
             throw new Error('Connect Bitbucket in ThinkReview Integrations, or save an API token in the extension popup.');
           }
+          if (isAutoTriggered) showTriggerCallout('connect', { platform: 'bitbucket' });
           return;
         }
         dbgLog('Bitbucket Cloud: using reviewUrlCode (portal Integrations)');
@@ -2563,6 +2613,9 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           dismissIntegratedReviewLoadingUI();
         } catch (error) {
           dbgLog('Failed to dismiss loading UI after auto review skip:', error);
+        }
+        if (decision.reason === 'patch-too-large') {
+          showTriggerCallout('large_pr', { patchSize: decision.details?.patchSize, platform });
         }
         return;
       }
@@ -2971,6 +3024,7 @@ async function toggleReviewPanel() {
   if (panel.classList.contains('thinkreview-panel-minimized-to-button')) {
     // If panel is minimized, maximize it
     panel.classList.remove('thinkreview-panel-minimized', 'thinkreview-panel-hidden', 'thinkreview-panel-minimized-to-button');
+    hideTriggerCallout();
 
     // Apply docked mode if configured
     const expandSettings = await getLayoutSettings();

@@ -1,0 +1,91 @@
+/* Note beside the collapsed ThinkReview tab (trigger-callout.js).
+   ID selectors and !important keep Git host button resets from restyling it. */
+#thinkreview-trigger-callout {
+  position: fixed;
+  z-index: 10001;
+  width: 264px;
+  max-width: calc(100vw - 72px);
+  box-sizing: border-box;
+  padding: 14px 16px;
+  background: #1a1628;
+  border: 1px solid #3d2d6e;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  animation: thinkreview-callout-in 0.2s ease-out;
+}
+
+#thinkreview-trigger-callout.is-centered {
+  transform: translateY(-50%);
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-title {
+  margin: 0 24px 4px 0;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-detail {
+  margin: 0 0 12px;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-action {
+  display: inline-block;
+  height: auto;
+  margin: 0;
+  padding: 7px 14px !important;
+  background: #6b4fbb !important;
+  border: 0 !important;
+  border-radius: 6px;
+  color: #ffffff !important;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-action:hover {
+  background: #7d61cc !important;
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.75) !important;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 28px;
+}
+
+#thinkreview-trigger-callout .thinkreview-trigger-callout-close:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+}
+
+#thinkreview-trigger-callout button:focus-visible {
+  outline: 2px solid #b9a6f5;
+  outline-offset: 2px;
+}
+
+@keyframes thinkreview-callout-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #thinkreview-trigger-callout { animation: none; }
+}
