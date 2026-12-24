@@ -83,3 +83,23 @@ test('shows one note at a time and nothing without a trigger or for an unknown s
   document.body.innerHTML = '';
   expect(await mod.showTriggerCallout('sign_in', {})).toBe(false);
 });
+
+test('follows the tab when the window is resized, and stops once hidden', async () => {
+  const trigger = document.getElementById('thinkreview-sidebar-tab');
+  const rect = jest.spyOn(trigger, 'getBoundingClientRect');
+  rect.mockReturnValue({ left: 900, right: 940, top: 100, bottom: 200, width: 40, height: 100 });
+  await mod.showTriggerCallout('large_pr', {});
+  expect(callout().style.top).toBe('150px');
+  expect(callout().style.right).toBe(`${window.innerWidth - 900 + 10}px`);
+
+  rect.mockReturnValue({ left: 0, right: 40, top: 300, bottom: 400, width: 40, height: 100 });
+  window.dispatchEvent(new Event('resize'));
+  expect(callout().style.top).toBe('350px');
+  expect(callout().style.left).toBe('50px');
+  expect(callout().style.right).toBe('');
+
+  mod.hideTriggerCallout();
+  rect.mockClear();
+  window.dispatchEvent(new Event('resize'));
+  expect(rect).not.toHaveBeenCalled();
+});

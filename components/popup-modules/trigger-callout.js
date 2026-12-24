@@ -58,6 +58,12 @@ export function getCalloutCopy(kind, details = {}) {
   return null;
 }
 
+function handleResize() {
+  const callout = document.getElementById(CALLOUT_ID);
+  const trigger = getTrigger();
+  if (callout && trigger) positionCallout(callout, trigger);
+}
+
 function getTrigger() {
   return document.getElementById('code-review-btn') || document.getElementById('thinkreview-sidebar-tab');
 }
@@ -88,9 +94,9 @@ function positionCallout(callout, trigger) {
   const rect = trigger.getBoundingClientRect();
   const gap = 10;
   const triggerIsOnLeft = rect.left + rect.width / 2 < window.innerWidth / 2;
+  callout.style.left = callout.style.right = callout.style.top = callout.style.bottom = '';
   if (triggerIsOnLeft) {
     callout.style.left = `${rect.right + gap}px`;
-    callout.classList.add('is-left');
   } else {
     callout.style.right = `${window.innerWidth - rect.left + gap}px`;
   }
@@ -157,6 +163,7 @@ export async function showTriggerCallout(kind, { details, onAction, onEvent } = 
   callout.append(close, title, detail, action);
   positionCallout(callout, trigger);
   document.body.appendChild(callout);
+  window.addEventListener('resize', handleResize);
   onEvent?.('shown');
   return true;
 }
@@ -164,5 +171,6 @@ export async function showTriggerCallout(kind, { details, onAction, onEvent } = 
 /** Removes the note, and cancels one that is still being prepared. */
 export function hideTriggerCallout() {
   calloutVersion += 1;
+  window.removeEventListener('resize', handleResize);
   document.getElementById(CALLOUT_ID)?.remove();
 }
