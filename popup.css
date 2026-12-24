@@ -2638,3 +2638,16 @@ footer {
   font-weight: 600;
   vertical-align: 1px;
 }
+
+/* Servers connected in the portal, waiting for the browser permission. */
+.portal-allow-list {
+  margin-top: 8px;
+}
+
+.portal-allow-list .portal-allow-btn {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -280,6 +280,12 @@ async function showAzureGitAuthErrorUi(stopEnhancedLoader, errorText, fallbackKi
       mod = null;
     }
   }
+  // The cloud could not open a connection to a company server: only a token saved in the
+  // extension can work, so this prompt points at the extension and not at the portal.
+  if (fallbackKind === 'unreachable' && mod?.showAzureDevOpsTokenError) {
+    mod.showAzureDevOpsTokenError(stopEnhancedLoader, errorText, 'unreachable');
+    return true;
+  }
   const kind = typeof mod?.azureGitAuthErrorKind === 'function'
     ? mod.azureGitAuthErrorKind(errorText)
     : (fallbackKind || 'unauthorized');
@@ -301,6 +307,19 @@ const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 15000;
  * @param {'bitbucket'|'azureDevOps'} platformKey
  */
 async function isUrlReviewCredentialMissing(platformKey) {
+  return (await portalCredentialState(platformKey)) === false;
+}
+
+/**
+ * Whether portal Integrations hold a usable credential for this platform: true, false,
+ * or null when it could not be checked. With a hostname the credential must be saved for
+ * that host, as a self-hosted server needs.
+ *
+ * @param {'bitbucket'|'azureDevOps'} platformKey
+ * @param {string} [hostname]
+ * @returns {Promise<boolean|null>}
+ */
+async function portalCredentialState(platformKey, hostname) {
   try {
     const resp = await Promise.race([
       new Promise((resolve) => {
@@ -310,12 +329,14 @@ async function isUrlReviewCredentialMissing(platformKey) {
       }),
       new Promise((resolve) => setTimeout(() => resolve(null), URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS)),
     ]);
-    if (!resp || !resp.success) return false;
-    const { hasUsableUrlReviewCredential } = await import(chrome.runtime.getURL('utils/integration-status.js'));
-    return hasUsableUrlReviewCredential(resp.integrations, platformKey) === false;
+    if (!resp || !resp.success) return null;
+    const status = await import(chrome.runtime.getURL('utils/integration-status.js'));
+    return hostname
+      ? status.hasPortalCredentialForHost(resp.integrations, platformKey, hostname)
+      : status.hasUsableUrlReviewCredential(resp.integrations, platformKey);
   } catch (error) {
-    dbgWarn('Portal integration pre-check failed; continuing with URL review:', error);
-    return false;
+    dbgWarn('Portal integration pre-check failed:', error);
+    return null;
   }
 }
 
@@ -2294,6 +2315,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     let codeContent = '';
     let reviewId = null;
     let useUrlReview = false;
+    // A URL review of a company Azure DevOps Server: ThinkReview Cloud has to reach that server.
+    let azureServerUrlReview = false;
 
     if (platformDetector && platformDetector.isOnGitLabMRPage()) {
       // GitLab: fetch patch file
@@ -2346,23 +2369,35 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       const azureToken = await getAzureDevOpsToken();
       const hasExtensionPat = Boolean(azureToken) && azureToken !== DUMMY_AZURE_DEVOPS_TOKEN;
 
-      // Azure DevOps Services + ThinkReview Cloud: portal Integrations (OAuth/PAT)
-      // unless the user saved an extension PAT (original local-diff path).
-      if (isAzureServices && aiProvider === 'cloud' && !hasExtensionPat) {
-        if (await isUrlReviewCredentialMissing('azureDevOps')) {
-          dbgLog('Azure DevOps Services: no portal credential, showing connect prompt');
-          trackAnalytics('integration_required', {
-            context: 'code_review',
-            trigger: reviewTrigger,
-            platform: 'azure',
-            stage: 'precheck'
-          });
-          const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
-          if (shown) return;
-          throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
-        }
-        dbgLog('Azure DevOps Services: using reviewUrlCode (portal Integrations)');
+      // Portal Integrations (OAuth/PAT) read the pull request from ThinkReview Cloud, on
+      // Azure DevOps Services and on a company server alike, unless the user saved an
+      // extension PAT (the local-diff path). A server needs a connection for its own host.
+      const { azureReviewRoute } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+      const needsPortalCheck = aiProvider === 'cloud' && !hasExtensionPat;
+      const azureRoute = azureReviewRoute({
+        isServicesHost: isAzureServices,
+        aiProvider,
+        hasExtensionPat,
+        portalCredential: needsPortalCheck
+          ? await portalCredentialState('azureDevOps', isAzureServices ? undefined : hostname)
+          : null
+      });
+      if (azureRoute === 'connect') {
+        dbgLog('Azure DevOps: no portal credential for this host, showing connect prompt');
+        trackAnalytics('integration_required', {
+          context: 'code_review',
+          trigger: reviewTrigger,
+          platform: 'azure',
+          stage: 'precheck'
+        });
+        const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
+        if (shown) return;
+        throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
+      }
+      if (azureRoute === 'url') {
+        dbgLog('Azure DevOps: using reviewUrlCode (portal Integrations)', { server: !isAzureServices });
         useUrlReview = true;
+        azureServerUrlReview = !isAzureServices;
         reviewMode = 'url';
         codeContent = '';
       } else {
@@ -2650,6 +2685,23 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           );
         }
         return;
+      }
+      if (azureServerUrlReview) {
+        const { isGitHostUnreachableText, serverErrorMessage } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        if (isGitHostUnreachableText(gitAuthErrorText)) {
+          dbgLog('ThinkReview Cloud could not reach this Azure DevOps Server');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'azure',
+            stage: 'server_unreachable'
+          });
+          const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, serverErrorMessage(gitAuthErrorText), 'unreachable');
+          if (shown) return;
+          throw new Error(
+            'ThinkReview could not reach this Azure DevOps Server from the cloud. Save a Personal Access Token in the extension popup to review from your browser.'
+          );
+        }
       }
       if (looksLikeAzureGitAuth && platformDetector && platformDetector.isOnAzureDevOpsPRPage()) {
         dbgLog('Git credentials unavailable for URL review');

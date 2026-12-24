@@ -103,14 +103,122 @@ export function hasSavedValue(value) {
 }
 
 /**
- * Azure badges. A token saved in the extension counts as connected for cloud,
- * and the server page is ready only when that token and a domain are both saved.
+ * Azure badges. A token saved in the extension counts as connected for cloud.
+ * The server page is ready when its domain is added and something can read the pull
+ * request: a server connection saved in the portal, or a token saved in the extension.
+ * A portal connection alone is not enough: without the domain the extension never runs there.
  */
-export function azureHostBadges({ portalConnected, localToken, serverDomains }) {
+export function azureHostBadges({ portalConnected, portalServerConnected = false, localToken, serverDomains }) {
   const tokenSaved = hasSavedValue(localToken);
   const hasDomain = Array.isArray(serverDomains) && serverDomains.length > 0;
   return {
     cloud: portalConnected || tokenSaved ? 'connected' : 'connect',
-    server: hasDomain && tokenSaved ? 'ready' : 'setup',
+    server: hasDomain && (tokenSaved || portalServerConnected) ? 'ready' : 'setup',
   };
+}
+
+function parseHostUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Lowercase hostname of a URL or a bare host ('' when it cannot be read). */
+export function hostnameOf(value) {
+  return parseHostUrl(value)?.hostname.toLowerCase() || '';
+}
+
+function isUsableRow(row) {
+  return Boolean(row) && (!row.status || row.status === 'active');
+}
+
+/**
+ * Whether the portal holds a usable connection for this exact host, as a self-hosted
+ * server needs: a connection for dev.azure.com cannot read a pull request on a company server.
+ *
+ * @param {Record<string, Array<object>>|null|undefined} integrations
+ * @param {'azureDevOps'|'github'|'gitlab'|'bitbucket'} platformKey
+ * @param {string} hostname - hostname of the page (no port)
+ * @returns {boolean|null} null when the integrations are unknown
+ */
+export function hasPortalCredentialForHost(integrations, platformKey, hostname) {
+  if (!integrations || typeof integrations !== 'object') return null;
+  const rows = integrations[platformKey];
+  if (!Array.isArray(rows)) return null;
+  const wanted = String(hostname || '').trim().toLowerCase();
+  if (!wanted) return false;
+  return rows.some((row) => isUsableRow(row)
+    && [row.baseUrl, row.customDomainHost].some((value) => hostnameOf(value) === wanted));
+}
+
+/**
+ * Origins (scheme, host and port) of the Azure DevOps Server connections saved in the portal,
+ * for offering them in the popup so the domain does not have to be typed again.
+ * @returns {string[]}
+ */
+export function azureServerOriginsFromIntegrations(integrations) {
+  const rows = Array.isArray(integrations?.azureDevOps) ? integrations.azureDevOps : [];
+  const origins = new Set();
+  rows.forEach((row) => {
+    if (!isUsableRow(row) || row.authType === 'azure_devops_oauth') return;
+    if (row.profile === 'azure_dev' || row.profile === 'azure_visualstudio') return;
+    const url = parseHostUrl(row.baseUrl || row.customDomainHost);
+    if (url && (url.protocol === 'https:' || url.protocol === 'http:')) origins.add(url.origin.toLowerCase());
+  });
+  return [...origins];
+}
+
+/**
+ * How an Azure DevOps pull request is read for a review.
+ *   'patch'   the browser reads it with the token saved in the extension
+ *   'url'     ThinkReview cloud reads it with the connection saved in the portal
+ *   'connect' nothing can read it yet: ask to connect in the portal (or save a token)
+ *   'token'   only a token in the extension can work here (a local AI provider)
+ *
+ * Cloud hosts and company servers follow the same rule, with one difference. A server needs
+ * a portal connection saved for its own host, so `portalCredential` is asked per host there,
+ * and when that could not be checked the review does not go to the cloud: a connection saved
+ * for another host must not be tried against a company server.
+ *
+ * @param {{ isServicesHost: boolean, aiProvider: string, hasExtensionPat: boolean, portalCredential: boolean|null }} input
+ *   portalCredential: true or false when the portal was read, null when it could not be.
+ */
+export function azureReviewRoute({ isServicesHost, aiProvider, hasExtensionPat, portalCredential }) {
+  if (hasExtensionPat) return 'patch';
+  if (aiProvider !== 'cloud') return 'token';
+  if (isServicesHost) return portalCredential === false ? 'connect' : 'url';
+  return portalCredential === true ? 'url' : 'connect';
+}
+
+/**
+ * True when a URL review failed because ThinkReview cloud could not open a connection
+ * to the Git server (a server inside a company network, a private DNS name, a certificate
+ * the cloud does not trust), as opposed to the server answering with an error.
+ */
+export function isGitHostUnreachableText(text) {
+  const msg = String(text || '');
+  return /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPROTO)\b/.test(msg)
+    || /getaddrinfo|socket hang up/i.test(msg)
+    || /self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate/i.test(msg)
+    || /\b(DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)\b/.test(msg);
+}
+
+/**
+ * The server's own message out of an error such as `HTTP error 500: {"message":"..."}`,
+ * for showing under a prompt; the text unchanged when there is no such message in it.
+ */
+export function serverErrorMessage(text) {
+  const raw = String(text || '');
+  const start = raw.indexOf('{');
+  if (start === -1) return raw;
+  try {
+    const message = JSON.parse(raw.slice(start))?.message;
+    return typeof message === 'string' && message.trim() ? message.trim() : raw;
+  } catch (_) {
+    return raw;
+  }
 }
