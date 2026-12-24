@@ -36,6 +36,12 @@ test('a partly reviewed pull request is never called clean without saying so', (
   const verdict = getReviewVerdict(review(0, 0, 0), { isPartial: true });
   expect(verdict.title).toBe('No issues found in the part reviewed');
   expect(verdict.detail).toContain('Only part of this pull request was reviewed');
+  expect(bubble.getCompletionBubbleText(review(0, 0, 1), true, { isPartial: true }))
+    .toBe('Only minor points in the part reviewed: 1 low issue');
+
+  renderSeverityLayout(container, review(0, 0, 0), { onVerdictAction: jest.fn(), isPartial: true });
+  expect(container.querySelector('.thinkreview-verdict')).not.toBeNull();
+  expect(container.querySelector('.thinkreview-verdict-btn')).toBeNull();
 });
 
 test('a missing list gives no verdict and keeps every section', () => {

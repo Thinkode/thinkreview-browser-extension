@@ -44,7 +44,8 @@ function buildVerdict(verdict, container, onVerdictAction) {
   };
 
   if (verdict.level === 'clean') {
-    if (typeof onVerdictAction === 'function') {
+    // No approval is suggested for changes that were only partly read.
+    if (typeof onVerdictAction === 'function' && !verdict.isPartial) {
       const button = addButton('Write an approval comment', () => {
         button.disabled = true;
         onVerdictAction('approval_comment');

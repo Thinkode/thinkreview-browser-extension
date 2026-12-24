@@ -9,7 +9,7 @@ const count = (n, word) => `${n} ${word} ${n === 1 ? 'issue' : 'issues'}`;
  * @param {Object} review - { criticalIssues, highIssues, lowIssues }
  * @param {{ isPartial?: boolean }} [options] - isPartial: only part of the changes was reviewed
  * @returns {{ level: 'critical'|'high'|'low'|'clean', title: string, detail: string,
- *   counts: { critical: number, high: number, low: number } } | null}
+ *   counts: { critical: number, high: number, low: number }, isPartial: boolean } | null}
  *   null when the review does not carry all three lists, so a missing list is never read as "nothing found".
  */
 export function getReviewVerdict(review, { isPartial = false } = {}) {
@@ -24,7 +24,8 @@ export function getReviewVerdict(review, { isPartial = false } = {}) {
       level: 'critical',
       title: `Fix before merging: ${count(critical, 'critical')}`,
       detail: isPartial ? partialNote : 'Start with the critical findings below.',
-      counts
+      counts,
+      isPartial
     };
   }
   if (high > 0) {
@@ -32,21 +33,24 @@ export function getReviewVerdict(review, { isPartial = false } = {}) {
       level: 'high',
       title: `Worth a closer look: ${count(high, 'high')}`,
       detail: isPartial ? partialNote : 'No critical issues found.',
-      counts
+      counts,
+      isPartial
     };
   }
   if (low > 0) {
     return {
       level: 'low',
-      title: `Only minor points: ${count(low, 'low')}`,
+      title: `Only minor points${isPartial ? ' in the part reviewed' : ''}: ${count(low, 'low')}`,
       detail: isPartial ? partialNote : 'No critical or high issues found.',
-      counts
+      counts,
+      isPartial
     };
   }
   return {
     level: 'clean',
     title: isPartial ? 'No issues found in the part reviewed' : 'No issues found',
     detail: isPartial ? partialNote : 'ThinkReview has nothing to flag in these changes. The final call is yours.',
-    counts
+    counts,
+    isPartial
   };
 }
