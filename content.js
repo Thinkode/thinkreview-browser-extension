@@ -53,6 +53,50 @@ function trackAnalytics(eventName, params) {
     .catch(() => {});
 }
 
+const TRIGGER_CALLOUT_MODULE = 'components/popup-modules/trigger-callout.js';
+
+/**
+ * Shows a note beside the collapsed tab when a review cannot start by itself.
+ * Does nothing while the panel is open, where the same message is already visible.
+ * @param {'sign_in'|'large_pr'|'connect'} kind
+ * @param {{ patchSize?: number, platform?: string }} [details]
+ */
+async function showTriggerCallout(kind, details = {}) {
+  const isCollapsed = () => {
+    const panel = document.getElementById('gitlab-mr-integrated-review');
+    return !!panel && panel.classList.contains('thinkreview-panel-minimized-to-button');
+  };
+  const session = reviewSessionId;
+  try {
+    const calloutModule = await import(chrome.runtime.getURL(TRIGGER_CALLOUT_MODULE));
+    if (session !== reviewSessionId || !isSupportedPage() || !isCollapsed()) return;
+    await calloutModule.showTriggerCallout(kind, {
+      details,
+      onAction: () => {
+        if (isCollapsed()) toggleReviewPanel();
+        // The note already said "Sign in", so go straight there instead of asking twice.
+        if (kind === 'sign_in') document.querySelector('#review-login-prompt .thinkreview-signin-button')?.click();
+      },
+      onEvent: (event) => trackAnalytics(`trigger_callout_${event}`, {
+        context: 'trigger_callout',
+        kind,
+        platform: details.platform || getCurrentPlatform() || 'unknown'
+      })
+    });
+  } catch (error) {
+    dbgWarn('Failed to show trigger callout:', error);
+  }
+}
+
+async function hideTriggerCallout() {
+  try {
+    const calloutModule = await import(chrome.runtime.getURL(TRIGGER_CALLOUT_MODULE));
+    calloutModule.hideTriggerCallout();
+  } catch {
+    // Nothing to hide if the module never loaded
+  }
+}
+
 function setAnalyticsContext(partial) {
   import(chrome.runtime.getURL('utils/analytics-service.js'))
     .then((m) => m.setAnalyticsContext(partial || {}))
@@ -711,6 +755,7 @@ async function checkAndTriggerReviewForNewPR() {
       clearTimeout(pendingAutoReviewTimeoutId);
       pendingAutoReviewTimeoutId = null;
     }
+    await hideTriggerCallout();
     // Hide score popup when navigating to a non-PR page
     try {
       const scorePopupModule = await import(chrome.runtime.getURL('components/popup-modules/score-popup.js'));
@@ -781,6 +826,7 @@ async function checkAndTriggerReviewForNewPR() {
     
     // Invalidate any in-flight review from the previous PR and cancel a pending auto-start
     reviewSessionId += 1;
+    await hideTriggerCallout();
     isReviewInProgress = false;
     pendingManualReview = null;
     if (pendingAutoReviewTimeoutId != null) {
@@ -2251,6 +2297,11 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   // Set flag to indicate review is in progress; capture session for PR-nav invalidation
   isReviewInProgress = true;
   const sessionAtStart = reviewSessionId;
+  // Only an automatic start needs the note, and only while the same pull request is open.
+  const noteWhenAutomatic = (kind, details) => {
+    if (isAutoTriggered && sessionAtStart === reviewSessionId) showTriggerCallout(kind, details);
+  };
+  await hideTriggerCallout();
   
   // Show loading indicator on button if panel is minimized
   try {
@@ -2284,6 +2335,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         // Silently fail if module not available
       }
       showLoginPrompt();
+      noteWhenAutomatic('sign_in');
       return;
     }
 
@@ -2358,6 +2410,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             stage: 'precheck'
           });
           const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
+          noteWhenAutomatic('connect', { platform: 'azure' });
           if (shown) return;
           throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
         }
@@ -2370,6 +2423,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         if (!hasExtensionPat) {
           if (azureDevOpsTokenError) {
             azureDevOpsTokenError.showAzureDevOpsTokenError(stopEnhancedLoader);
+            noteWhenAutomatic('connect', { platform: 'azure' });
           } else {
             throw new Error(
               'Azure DevOps token not configured. Please set your Personal Access Token in the extension popup.'
@@ -2401,6 +2455,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
               if (azureDevOpsTokenError) {
                 const detailMessage = azureResponse.detailMessage || azureResponse.error;
                 azureDevOpsTokenError.showAzureDevOpsTokenError(stopEnhancedLoader, detailMessage);
+                noteWhenAutomatic('connect', { platform: 'azure' });
               } else {
                 throw new Error(
                   'Azure DevOps token is invalid or expired. Please update your Personal Access Token in the extension popup.'
@@ -2454,6 +2509,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             dbgWarn('Failed to show Bitbucket integration prompt:', e);
             throw new Error('Connect Bitbucket in ThinkReview Integrations, or save an API token in the extension popup.');
           }
+          noteWhenAutomatic('connect', { platform: 'bitbucket' });
           return;
         }
         dbgLog('Bitbucket Cloud: using reviewUrlCode (portal Integrations)');
@@ -2475,6 +2531,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             try {
               const bitbucketTokenErrorModule = await import(chrome.runtime.getURL('components/bitbucket-token-error.js'));
               bitbucketTokenErrorModule.showBitbucketTokenError(stopEnhancedLoader, bgResponse?.serverMessage || null);
+              noteWhenAutomatic('connect', { platform: 'bitbucket' });
             } catch (e) {
               dbgWarn('Failed to show Bitbucket token error UI:', e);
               throw new Error('Generate a Bitbucket API token for ThinkReview (takes about 60 seconds): https://thinkreview.dev/docs/bitbucket-integration');
@@ -2564,6 +2621,9 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         } catch (error) {
           dbgLog('Failed to dismiss loading UI after auto review skip:', error);
         }
+        if (decision.reason === 'patch-too-large') {
+          noteWhenAutomatic('large_pr', { patchSize: decision.details?.patchSize, platform });
+        }
         return;
       }
     }
@@ -2620,6 +2680,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       if (bgResponse?.isAuthExpired) {
         dbgLog('Session expired during code review');
         showLoginPrompt({ sessionExpired: true });
+        noteWhenAutomatic('sign_in');
         return;
       }
       const gitAuthErrorText = bgResponse.error || '';
@@ -2642,6 +2703,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         try {
           const bitbucketTokenErrorModule = await import(chrome.runtime.getURL('components/bitbucket-token-error.js'));
           bitbucketTokenErrorModule.showBitbucketTokenError(stopEnhancedLoader, gitAuthErrorText, 'integration');
+          noteWhenAutomatic('connect', { platform: 'bitbucket' });
         } catch (e) {
           dbgWarn('Failed to show Bitbucket integration error UI:', e);
           throw new Error(
@@ -2660,6 +2722,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           stage: 'server'
         });
         const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, gitAuthErrorText, 'unauthorized');
+        noteWhenAutomatic('connect', { platform: 'azure' });
         if (shown) return;
         throw new Error(
           gitAuthErrorText ||
@@ -2853,6 +2916,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       && isAzureGitAuthText(error.message);
     if (azureAuthError) {
       await showAzureGitAuthErrorUi(stopEnhancedLoader, error.message, 'unauthorized');
+      noteWhenAutomatic('connect', { platform: 'azure' });
       if (sessionAtStart === reviewSessionId) {
         trackReviewFailure(error, {
           errorType: 'azure_token',
@@ -2971,6 +3035,7 @@ async function toggleReviewPanel() {
   if (panel.classList.contains('thinkreview-panel-minimized-to-button')) {
     // If panel is minimized, maximize it
     panel.classList.remove('thinkreview-panel-minimized', 'thinkreview-panel-hidden', 'thinkreview-panel-minimized-to-button');
+    hideTriggerCallout();
 
     // Apply docked mode if configured
     const expandSettings = await getLayoutSettings();
