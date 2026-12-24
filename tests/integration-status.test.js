@@ -146,9 +146,9 @@ describe('azureReviewRoute', () => {
     expect(azureReviewRoute({ ...server, portalCredential: false })).toBe('connect');
   });
 
-  it('goes ahead on cloud when the portal could not be read, but not on a server', () => {
+  it('goes ahead on cloud when the portal could not be read, and asks to retry on a server', () => {
     expect(azureReviewRoute({ ...cloud, portalCredential: null })).toBe('url');
-    expect(azureReviewRoute({ ...server, portalCredential: null })).toBe('connect');
+    expect(azureReviewRoute({ ...server, portalCredential: null })).toBe('unverified');
   });
 
   it('asks for a token with a local AI provider', () => {

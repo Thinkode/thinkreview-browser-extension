@@ -2382,6 +2382,12 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           ? await portalCredentialState('azureDevOps', isAzureServices ? undefined : hostname)
           : null
       });
+      if (azureRoute === 'unverified') {
+        // The portal could not be read (offline, timeout): not the same as "not connected".
+        throw new Error(
+          "ThinkReview couldn't check your connection for this Azure DevOps Server. Check your network and try again, or save a Personal Access Token in the extension popup."
+        );
+      }
       if (azureRoute === 'connect') {
         dbgLog('Azure DevOps: no portal credential for this host, showing connect prompt');
         trackAnalytics('integration_required', {

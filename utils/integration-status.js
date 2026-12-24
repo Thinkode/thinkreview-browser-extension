@@ -208,12 +208,14 @@ export function hasPortalConnectionForSavedServer(portalOrigins, savedDomains) {
  *   'patch'   the browser reads it with the token saved in the extension
  *   'url'     ThinkReview cloud reads it with the connection saved in the portal
  *   'connect' nothing can read it yet: ask to connect in the portal (or save a token)
+ *   'unverified' a server whose portal connection could not be checked: ask to try again
  *   'token'   only a token in the extension can work here (a local AI provider)
  *
  * Cloud hosts and company servers follow the same rule, with one difference. A server needs
  * a portal connection saved for its own host, so `portalCredential` is asked per host there,
  * and when that could not be checked the review does not go to the cloud: a connection saved
- * for another host must not be tried against a company server.
+ * for another host must not be tried against a company server. That case is 'unverified' and
+ * not 'connect', so a network hiccup does not tell a connected user to connect.
  *
  * @param {{ isServicesHost: boolean, aiProvider: string, hasExtensionPat: boolean, portalCredential: boolean|null }} input
  *   portalCredential: true or false when the portal was read, null when it could not be.
@@ -222,7 +224,8 @@ export function azureReviewRoute({ isServicesHost, aiProvider, hasExtensionPat, 
   if (hasExtensionPat) return 'patch';
   if (aiProvider !== 'cloud') return 'token';
   if (isServicesHost) return portalCredential === false ? 'connect' : 'url';
-  return portalCredential === true ? 'url' : 'connect';
+  if (portalCredential === null || portalCredential === undefined) return 'unverified';
+  return portalCredential ? 'url' : 'connect';
 }
 
 /**

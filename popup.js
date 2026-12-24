@@ -1534,15 +1534,24 @@ function trackAzureDevOpsDomainInCloud(domain, action) {
   }).catch(err => dbgWarn('Error checking login status for cloud tracking:', err));
 }
 
-async function addAzureDevOpsDomain() {
+/**
+ * @param {string|Event} [portalOrigin] - origin of a server saved in the portal (the Allow
+ *   button). It was already parsed as a URL there, so it skips the check for typed text,
+ *   which does not accept every host a company server can have (an IP address, a short
+ *   intranet name). The Add button passes its click event, which is ignored.
+ */
+async function addAzureDevOpsDomain(portalOrigin) {
   if (isAddingAzureDomain) return;
 
   const domainInput = document.getElementById('azure-domain-input');
   const addButton = document.getElementById('add-azure-domain-btn');
   const originalButtonText = addButton?.textContent ?? 'Add';
-  const inputValue = domainInput?.value?.trim()?.toLowerCase() ?? '';
+  const fromPortal = typeof portalOrigin === 'string' && portalOrigin.trim().length > 0;
+  const inputValue = fromPortal
+    ? portalOrigin.trim().toLowerCase()
+    : (domainInput?.value?.trim()?.toLowerCase() ?? '');
 
-  if (!validateDomainInput(inputValue)) {
+  if (!fromPortal && !validateDomainInput(inputValue)) {
     showMessage('Enter a valid domain (e.g. devops.companyname.com)', 'error');
     return;
   }
@@ -1586,7 +1595,7 @@ async function addAzureDevOpsDomain() {
 
     chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' });
 
-    if (domainInput) domainInput.value = '';
+    if (domainInput && !fromPortal) domainInput.value = '';
     renderAzureDevOpsDomainList(updatedCustomDomains);
     showMessage('Domain added. You may need to reload Azure DevOps pages for changes to take effect.', 'success');
   } catch (error) {
@@ -3122,11 +3131,8 @@ function renderAzureServerPortalAllow(origins, savedDomains) {
     button.className = 'add-domain-btn portal-allow-btn';
     button.textContent = `Allow ThinkReview on ${origin.replace(/^https:\/\//, '')}`;
     button.addEventListener('click', () => {
-      const input = document.getElementById('azure-domain-input');
-      if (!input) return;
-      input.value = origin;
       // No await before this call: the permission request needs the click's user gesture.
-      addAzureDevOpsDomain().then(() => computePlatformStatuses());
+      addAzureDevOpsDomain(origin).then(() => computePlatformStatuses());
     });
     el.appendChild(button);
   });
