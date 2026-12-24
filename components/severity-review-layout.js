@@ -3,6 +3,68 @@
  * Loaded via chrome.runtime.getURL for Firefox-safe dynamic imports.
  */
 
+import { getReviewVerdict } from './utils/review-verdict.js';
+
+const SEVERITIES = [
+  { key: 'critical', label: 'Critical', field: 'criticalIssues' },
+  { key: 'high', label: 'High', field: 'highIssues' },
+  { key: 'low', label: 'Low', field: 'lowIssues' }
+];
+
+/**
+ * The verdict line, with a button per severity that has findings, or a next step when there are none.
+ * @param {ReturnType<typeof getReviewVerdict>} verdict
+ * @param {HTMLElement} container - Holds the severity sections the buttons scroll to
+ * @param {(event: string, details?: Object) => void} [onVerdictAction]
+ * @returns {HTMLElement}
+ */
+function buildVerdict(verdict, container, onVerdictAction) {
+  const box = document.createElement('div');
+  box.className = `gl-mb-4 thinkreview-verdict thinkreview-verdict-${verdict.level}`;
+
+  const title = document.createElement('h5');
+  title.className = 'thinkreview-verdict-title';
+  title.textContent = verdict.title;
+
+  const detail = document.createElement('p');
+  detail.className = 'thinkreview-verdict-detail';
+  detail.textContent = verdict.detail;
+  box.append(title, detail);
+
+  const actions = document.createElement('div');
+  actions.className = 'thinkreview-verdict-actions';
+  const addButton = (label, onClick) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'thinkreview-verdict-btn';
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    actions.appendChild(button);
+    return button;
+  };
+
+  if (verdict.level === 'clean') {
+    if (typeof onVerdictAction === 'function') {
+      const button = addButton('Write an approval comment', () => {
+        button.disabled = true;
+        onVerdictAction('approval_comment');
+      });
+    }
+  } else {
+    SEVERITIES.filter(({ key }) => verdict.counts[key] > 0).forEach(({ key, label }) => {
+      const button = addButton(`${label} ${verdict.counts[key]}`, () => {
+        container.querySelector(`.thinkreview-severity-section.thinkreview-severity-${key}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        onVerdictAction?.('jump', { severity: key });
+      });
+      button.classList.add(`thinkreview-verdict-btn-${key}`);
+      button.setAttribute('aria-label', `Go to ${label.toLowerCase()} issues (${verdict.counts[key]})`);
+    });
+  }
+  if (actions.childElementCount > 0) box.appendChild(actions);
+  return box;
+}
+
 /**
  * @param {{ filePath?: string, startLine?: number, endLine?: number }} issue
  * @returns {string}
@@ -144,6 +206,8 @@ function buildIssueSection(title, severityClass, issues, handlers = {}) {
  * @param {Function} [handlers.attachCopyButtonToItem]
  * @param {Function} [handlers.attachPostCommentButtonToItem]
  * @param {Function} [handlers.applySimpleSyntaxHighlighting]
+ * @param {(event: 'jump'|'approval_comment', details?: Object) => void} [handlers.onVerdictAction]
+ * @param {boolean} [handlers.isPartial] - Only part of the changes was reviewed
  * @returns {HTMLElement|null}
  */
 export function renderSeverityLayout(container, review, handlers = {}) {
@@ -158,8 +222,13 @@ export function renderSeverityLayout(container, review, handlers = {}) {
     attachCopyButtonToItem,
     attachPostCommentButtonToItem,
     applySimpleSyntaxHighlighting,
-    onIssueClick
+    onIssueClick,
+    onVerdictAction,
+    isPartial = false
   } = handlers;
+
+  const verdict = getReviewVerdict(review, { isPartial });
+  if (verdict) container.appendChild(buildVerdict(verdict, container, onVerdictAction));
 
   // PR Description section
   const prSection = document.createElement('div');
@@ -209,30 +278,13 @@ export function renderSeverityLayout(container, review, handlers = {}) {
     attachPostCommentButtonToItem
   };
 
-  container.appendChild(
-    buildIssueSection(
-      `Critical Issues (${Array.isArray(review.criticalIssues) ? review.criticalIssues.length : 0})`,
-      'critical',
-      review.criticalIssues,
-      issueHandlers
-    )
-  );
-  container.appendChild(
-    buildIssueSection(
-      `High Issues (${Array.isArray(review.highIssues) ? review.highIssues.length : 0})`,
-      'high',
-      review.highIssues,
-      issueHandlers
-    )
-  );
-  container.appendChild(
-    buildIssueSection(
-      `Low Issues (${Array.isArray(review.lowIssues) ? review.lowIssues.length : 0})`,
-      'low',
-      review.lowIssues,
-      issueHandlers
-    )
-  );
+  SEVERITIES.forEach(({ key, label, field }) => {
+    const issues = review[field];
+    const total = Array.isArray(issues) ? issues.length : 0;
+    // The verdict already says which severities are empty.
+    if (verdict && total === 0) return;
+    container.appendChild(buildIssueSection(`${label} Issues (${total})`, key, issues, issueHandlers));
+  });
 
   if (typeof applySimpleSyntaxHighlighting === 'function') {
     applySimpleSyntaxHighlighting(container);
