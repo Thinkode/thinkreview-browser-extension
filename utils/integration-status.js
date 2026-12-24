@@ -172,6 +172,37 @@ export function azureServerOriginsFromIntegrations(integrations) {
   return [...origins];
 }
 
+/** Lowercase origin (scheme, host and non-default port) of a URL or a bare host ('' when unreadable). */
+export function originOf(value) {
+  return parseHostUrl(value)?.origin.toLowerCase() || '';
+}
+
+function listOf(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * Portal servers the browser has not been allowed on yet. Compared by full origin, because
+ * the browser grants access per scheme and port: https://tfs.corp:8443 being allowed says
+ * nothing about http://tfs.corp:8080.
+ * @param {string[]} portalOrigins - from azureServerOriginsFromIntegrations
+ * @param {string[]} savedDomains - azureDevOpsDomains from storage
+ */
+export function azureServerOriginsToAllow(portalOrigins, savedDomains) {
+  const saved = new Set(listOf(savedDomains).map(originOf).filter(Boolean));
+  return listOf(portalOrigins).filter((origin) => !saved.has(originOf(origin)));
+}
+
+/**
+ * Whether a usable portal connection belongs to a server whose domain is added here.
+ * Matched by hostname, the way a review picks its connection (hasPortalCredentialForHost),
+ * so the popup badge and the review cannot disagree.
+ */
+export function hasPortalConnectionForSavedServer(portalOrigins, savedDomains) {
+  const savedHosts = new Set(listOf(savedDomains).map(hostnameOf).filter(Boolean));
+  return listOf(portalOrigins).some((origin) => savedHosts.has(hostnameOf(origin)));
+}
+
 /**
  * How an Azure DevOps pull request is read for a review.
  *   'patch'   the browser reads it with the token saved in the extension

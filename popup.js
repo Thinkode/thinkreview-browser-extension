@@ -8,7 +8,7 @@ import { dbgLog, dbgWarn, dbgError } from './utils/logger.js';
 import { clampTemperature, clampTopP, clampTopK } from './utils/ollama-options.js';
 import { normalizeGatewayBaseUrl, canUseEnterpriseGatewayFromStorage } from './utils/enterprise-gateway.js';
 import { getThinkReviewAuthHeaders } from './utils/extension-auth.js';
-import { azureHostBadges, azureServerOriginsFromIntegrations, cloudHostsFromIntegrations, hostnameOf, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
+import { azureHostBadges, azureServerOriginsFromIntegrations, azureServerOriginsToAllow, cloudHostsFromIntegrations, hasPortalConnectionForSavedServer, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
 import { BITBUCKET_ORIGINS, rememberBitbucketAllowed } from './utils/bitbucket-access.js';
 
 // Timing constants (in milliseconds)
@@ -3113,8 +3113,7 @@ function showPortalHosts(elementId, hosts) {
 function renderAzureServerPortalAllow(origins, savedDomains) {
   const el = document.getElementById('azure-server-portal-allow');
   if (!el) return;
-  const savedHosts = new Set((Array.isArray(savedDomains) ? savedDomains : []).map(hostnameOf));
-  const pending = (origins || []).filter((origin) => !savedHosts.has(hostnameOf(origin)));
+  const pending = azureServerOriginsToAllow(origins, savedDomains);
   el.textContent = '';
   el.style.display = pending.length ? 'block' : 'none';
   pending.forEach((origin) => {
@@ -3178,7 +3177,8 @@ async function computePlatformStatuses() {
     setBadge('gitlab-com', portalHosts.gitlab ? 'connected' : 'connect');
     const azureBadges = azureHostBadges({
       portalConnected: portalHosts.azure,
-      portalServerConnected: selfHosted.azure.length > 0,
+      // Only a usable connection for a server added here: the same rule a review follows.
+      portalServerConnected: hasPortalConnectionForSavedServer(azureServerOrigins, result.azureDevOpsDomains),
       localToken: result.azureDevOpsToken,
       serverDomains: result.azureDevOpsDomains,
     });

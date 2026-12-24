@@ -2,10 +2,13 @@ import {
   azureHostBadges,
   azureReviewRoute,
   azureServerOriginsFromIntegrations,
+  azureServerOriginsToAllow,
   cloudHostsFromIntegrations,
+  hasPortalConnectionForSavedServer,
   hasPortalCredentialForHost,
   hasUsableUrlReviewCredential,
   hostnameOf,
+  originOf,
   isGitHostUnreachableText,
   selfHostedHostsFromIntegrations,
   serverErrorMessage,
@@ -234,5 +237,45 @@ describe('serverErrorMessage', () => {
     expect(serverErrorMessage('connect ETIMEDOUT 10.0.0.12:443')).toBe('connect ETIMEDOUT 10.0.0.12:443');
     expect(serverErrorMessage('HTTP error 500: {not json')).toBe('HTTP error 500: {not json');
     expect(serverErrorMessage(null)).toBe('');
+  });
+});
+
+describe('originOf', () => {
+  it('keeps the scheme and a non-default port', () => {
+    expect(originOf('https://TFS.corp.example:8443/tfs/DefaultCollection')).toBe('https://tfs.corp.example:8443');
+    expect(originOf('https://tfs.corp.example:443/tfs')).toBe('https://tfs.corp.example');
+    expect(originOf('tfs.corp.example')).toBe('https://tfs.corp.example');
+    expect(originOf('')).toBe('');
+  });
+});
+
+describe('azureServerOriginsToAllow', () => {
+  it('hides a server once its own origin is added', () => {
+    expect(azureServerOriginsToAllow(['https://devops.example.com'], ['https://devops.example.com/'])).toEqual([]);
+    expect(azureServerOriginsToAllow(['https://devops.example.com'], [])).toEqual(['https://devops.example.com']);
+    expect(azureServerOriginsToAllow(['https://devops.example.com'], undefined)).toEqual(['https://devops.example.com']);
+  });
+
+  it('still offers the same host on another scheme or port', () => {
+    expect(azureServerOriginsToAllow(
+      ['http://tfs.corp.example:8080', 'https://tfs.corp.example:8443'],
+      ['https://tfs.corp.example:8443']
+    )).toEqual(['http://tfs.corp.example:8080']);
+  });
+});
+
+describe('hasPortalConnectionForSavedServer', () => {
+  it('is true only for a portal server whose domain is added', () => {
+    expect(hasPortalConnectionForSavedServer(['https://devops.example.com'], ['https://devops.example.com'])).toBe(true);
+    expect(hasPortalConnectionForSavedServer(['https://other.example.com'], ['https://devops.example.com'])).toBe(false);
+    expect(hasPortalConnectionForSavedServer(['https://devops.example.com'], [])).toBe(false);
+    expect(hasPortalConnectionForSavedServer([], ['https://devops.example.com'])).toBe(false);
+  });
+
+  it('does not count a server whose portal token is unusable', () => {
+    const origins = azureServerOriginsFromIntegrations({
+      azureDevOps: [{ authType: 'pat', profile: 'azure_server', baseUrl: 'https://devops.example.com/tfs', status: 'invalid' }],
+    });
+    expect(hasPortalConnectionForSavedServer(origins, ['https://devops.example.com'])).toBe(false);
   });
 });
