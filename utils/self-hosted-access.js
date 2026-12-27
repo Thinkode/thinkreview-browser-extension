@@ -76,6 +76,22 @@ export async function isServerAllowed(target) {
   return listHasOrigin(await savedDomains(target), target.origin);
 }
 
+const SAVED_DOMAINS_LOCK = 'thinkreview-saved-domains';
+let pendingUpdate = Promise.resolve();
+
+/**
+ * Runs one change to a saved list at a time. A change reads the list and writes it back, so
+ * two at once (two Allow windows) would each write a list without the other's server. Calls
+ * in this page are queued here; the browser lock orders them across the extension's pages.
+ */
+function oneAtATime(task) {
+  const locks = globalThis.navigator?.locks;
+  const run = () => (locks ? locks.request(SAVED_DOMAINS_LOCK, task) : task());
+  const result = pendingUpdate.then(run, run);
+  pendingUpdate = result.catch(() => {});
+  return result;
+}
+
 /**
  * After the permission is granted: add the server to its list. The background script
  * registers the review button for it when the list changes; the message covers the case
@@ -83,11 +99,12 @@ export async function isServerAllowed(target) {
  * @returns {Promise<boolean>} true when the server was newly added
  */
 export async function rememberServerAllowed(target) {
-  const domains = await savedDomains(target);
-  const added = !listHasOrigin(domains, target.origin);
-  if (added) {
+  const added = await oneAtATime(async () => {
+    const domains = await savedDomains(target);
+    if (listHasOrigin(domains, target.origin)) return false;
     await chrome.storage.local.set({ [target.storageKey]: [...domains, target.origin] });
-  }
+    return true;
+  });
   chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' }, () => void chrome.runtime.lastError);
   return added;
 }

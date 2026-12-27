@@ -114,6 +114,48 @@ describe('with the browser', () => {
     expect(stored.gitlabDomains).toEqual(['https://gitlab.com', 'https://gitlab.example.com']);
   });
 
+  it('keeps every server when two are allowed at the same moment', async () => {
+    // Slow storage, so the two changes overlap unless they are run one at a time.
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    chrome.storage.local.get.mockImplementation(async (keys) => {
+      const snapshot = Object.fromEntries(keys.filter((key) => key in stored).map((key) => [key, stored[key]]));
+      await tick();
+      return snapshot;
+    });
+    chrome.storage.local.set.mockImplementation(async (values) => {
+      await tick();
+      Object.assign(stored, values);
+    });
+
+    const results = await Promise.all([
+      rememberServerAllowed(selfHostedTarget('gitlab', 'https://one.example.com')),
+      rememberServerAllowed(selfHostedTarget('gitlab', 'https://two.example.com')),
+      rememberServerAllowed(selfHostedTarget('gitlab', 'https://one.example.com')),
+    ]);
+
+    expect(results).toEqual([true, true, false]);
+    expect(stored.gitlabDomains).toEqual(['https://gitlab.com', 'https://one.example.com', 'https://two.example.com']);
+  });
+
+  it('takes the browser lock, so another ThinkReview window waits its turn', async () => {
+    const request = jest.fn((_name, task) => task());
+    Object.defineProperty(globalThis.navigator, 'locks', { value: { request }, configurable: true });
+    try {
+      await rememberServerAllowed(selfHostedTarget('github', 'https://ghe.example.com'));
+    } finally {
+      delete globalThis.navigator.locks;
+    }
+    expect(request).toHaveBeenCalledWith('thinkreview-saved-domains', expect.any(Function));
+    expect(stored.githubEnterpriseDomains).toEqual(['https://ghe.example.com']);
+  });
+
+  it('a failed save does not hold up the next one', async () => {
+    chrome.storage.local.set.mockRejectedValueOnce(new Error('quota'));
+    await expect(rememberServerAllowed(selfHostedTarget('gitlab', 'https://one.example.com'))).rejects.toThrow('quota');
+    expect(await rememberServerAllowed(selfHostedTarget('gitlab', 'https://two.example.com'))).toBe(true);
+    expect(stored.gitlabDomains).toEqual(['https://gitlab.com', 'https://two.example.com']);
+  });
+
   it('does not add a server twice, however it was saved before', async () => {
     stored.gitlabDomains = ['https://gitlab.com', 'gitlab.example.com'];
     const target = selfHostedTarget('gitlab', 'https://gitlab.example.com/');
