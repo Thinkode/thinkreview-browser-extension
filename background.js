@@ -23,6 +23,7 @@ import { assertSelfHostedGatewayReady } from './utils/enterprise-gateway.js';
 import { fetchPatchContent } from './services/bitbucket-api.js';
 import { createContentScriptRecovery } from './utils/content-script-recovery.js';
 import { BITBUCKET_ORIGINS } from './utils/bitbucket-access.js';
+import { isServerAllowed, selfHostedTarget } from './utils/self-hosted-access.js';
 // Logger module will automatically initialize Honeybadger
 // Set uninstall URL to redirect users to feedback page
 chrome.runtime.setUninstallURL('https://thinkreview.dev/goodbye.html', () => {
@@ -1203,6 +1204,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true, allowed: false, opened: true });
       } catch (error) {
         dbgWarn('Could not open the Bitbucket permission window:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  // Portal setup: whether ThinkReview may run on a company's own Git server, and the small
+  // window whose Allow button shows the browser's permission prompt for it. The server is
+  // named by the portal and checked here; the user still confirms it in that window.
+  if (message.type === 'GET_HOST_PERMISSION' || message.type === 'OPEN_HOST_PERMISSION') {
+    if (!isAllowedOpenPageOrigin(sender.origin || sender.url)) {
+      sendResponse({ success: false, error: 'Unauthorized origin' });
+      return true;
+    }
+    const target = selfHostedTarget(message.platform, message.serverUrl);
+    if (!target) {
+      sendResponse({ success: false, error: 'Invalid server' });
+      return true;
+    }
+    (async () => {
+      try {
+        if (await isServerAllowed(target)) {
+          sendResponse({ success: true, allowed: true, opened: false });
+          return;
+        }
+        if (message.type === 'GET_HOST_PERMISSION') {
+          sendResponse({ success: true, allowed: false, opened: false });
+          return;
+        }
+        if (!checkOpenPageRateLimit()) {
+          sendResponse({ success: false, error: 'Rate limit exceeded' });
+          return;
+        }
+        const query = new URLSearchParams({ platform: target.platform, server: target.origin });
+        await chrome.windows.create({
+          url: `${chrome.runtime.getURL('host-permission.html')}?${query}`,
+          type: 'popup',
+          width: 440,
+          height: 420,
+          focused: true,
+        });
+        sendResponse({ success: true, allowed: false, opened: true });
+      } catch (error) {
+        dbgWarn('Could not check or open the server permission window:', error);
         sendResponse({ success: false, error: error.message });
       }
     })();

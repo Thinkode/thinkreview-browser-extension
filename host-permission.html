@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Allow ThinkReview on your server</title>
+  <!-- Same card as the Bitbucket Allow window. -->
+  <link rel="stylesheet" href="bitbucket-permission.css">
+</head>
+<body>
+  <main class="card">
+    <img src="images/icon48.png" alt="" class="logo" width="40" height="40">
+    <h1 id="title">Allow ThinkReview on your server</h1>
+    <p id="intro"></p>
+    <button type="button" id="allow-btn" hidden>Allow</button>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+  </main>
+  <script type="module" src="host-permission.js"></script>
+</body>
+</html>
