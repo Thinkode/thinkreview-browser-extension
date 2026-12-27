@@ -211,21 +211,55 @@ export function hasPortalConnectionForSavedServer(portalOrigins, savedDomains) {
  *   'unverified' a server whose portal connection could not be checked: ask to try again
  *   'token'   only a token in the extension can work here (a local AI provider)
  *
- * Cloud hosts and company servers follow the same rule, with one difference. A server needs
- * a portal connection saved for its own host, so `portalCredential` is asked per host there,
- * and when that could not be checked the review does not go to the cloud: a connection saved
- * for another host must not be tried against a company server. That case is 'unverified' and
- * not 'connect', so a network hiccup does not tell a connected user to connect.
+ * On Azure DevOps Services a token saved in the extension comes first, then the portal.
  *
- * @param {{ isServicesHost: boolean, aiProvider: string, hasExtensionPat: boolean, portalCredential: boolean|null }} input
- *   portalCredential: true or false when the portal was read, null when it could not be.
+ * On a company server the connection saved in the portal comes first: setup saves it there,
+ * and a token left in the extension from before may be the wrong one or expired. The token
+ * in the extension is used when the portal has no connection for that server, when the
+ * portal could not be read, and (`preferExtensionToken`) after ThinkReview cloud failed to
+ * read the server with the portal connection. A server needs a connection saved for its
+ * own host, so `portalCredential` is asked per host there; a connection saved for another
+ * host is never tried against it. With no token to fall back on, an unreadable portal is
+ * 'unverified' and not 'connect', so a network hiccup does not tell a connected user to
+ * connect.
+ *
+ * @param {{ isServicesHost: boolean, aiProvider: string, hasExtensionPat: boolean,
+ *   portalCredential: boolean|null, preferExtensionToken?: boolean }} input
+ *   portalCredential: true or false when the portal was read, null when it could not be
+ *   (or was not asked).
  */
-export function azureReviewRoute({ isServicesHost, aiProvider, hasExtensionPat, portalCredential }) {
+export function azureReviewRoute({
+  isServicesHost,
+  aiProvider,
+  hasExtensionPat,
+  portalCredential,
+  preferExtensionToken = false,
+}) {
+  if (aiProvider !== 'cloud') return hasExtensionPat ? 'patch' : 'token';
+  if (isServicesHost) {
+    if (hasExtensionPat) return 'patch';
+    return portalCredential === false ? 'connect' : 'url';
+  }
+  if (hasExtensionPat && preferExtensionToken) return 'patch';
+  if (portalCredential === true) return 'url';
   if (hasExtensionPat) return 'patch';
-  if (aiProvider !== 'cloud') return 'token';
-  if (isServicesHost) return portalCredential === false ? 'connect' : 'url';
-  if (portalCredential === null || portalCredential === undefined) return 'unverified';
-  return portalCredential ? 'url' : 'connect';
+  return portalCredential === false ? 'connect' : 'unverified';
+}
+
+/**
+ * Whether a failed cloud review of a company server should be tried again in the browser
+ * with the token saved in the extension: there is such a token, it has not been tried yet
+ * in this run, and the failure is one that token can get past (the cloud could not reach
+ * the server, or the server refused the portal connection).
+ */
+export function shouldRetryServerReviewWithExtensionToken({
+  serverUrlReview,
+  hasExtensionPat,
+  alreadyRetried,
+  unreachable,
+  authFailure,
+}) {
+  return Boolean(serverUrlReview && hasExtensionPat && !alreadyRetried && (unreachable || authFailure));
 }
 
 /**

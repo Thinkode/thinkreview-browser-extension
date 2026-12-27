@@ -12,6 +12,7 @@ import {
   isGitHostUnreachableText,
   selfHostedHostsFromIntegrations,
   serverErrorMessage,
+  shouldRetryServerReviewWithExtensionToken,
 } from '../utils/integration-status.js';
 
 describe('cloudHostsFromIntegrations', () => {
@@ -134,9 +135,33 @@ describe('azureReviewRoute', () => {
   const cloud = { isServicesHost: true, aiProvider: 'cloud', hasExtensionPat: false };
   const server = { ...cloud, isServicesHost: false };
 
-  it('reads with the extension token whenever one is saved', () => {
+  it('on Azure DevOps Services, reads with the extension token whenever one is saved', () => {
     expect(azureReviewRoute({ ...cloud, hasExtensionPat: true, portalCredential: true })).toBe('patch');
-    expect(azureReviewRoute({ ...server, hasExtensionPat: true, portalCredential: true })).toBe('patch');
+    expect(azureReviewRoute({ ...cloud, hasExtensionPat: true, portalCredential: null })).toBe('patch');
+  });
+
+  it('on a company server, the portal connection comes before a token in the extension', () => {
+    expect(azureReviewRoute({ ...server, hasExtensionPat: true, portalCredential: true })).toBe('url');
+    expect(azureReviewRoute({ ...server, hasExtensionPat: false, portalCredential: true })).toBe('url');
+  });
+
+  it('on a company server, the extension token is used when the portal has nothing for it', () => {
+    expect(azureReviewRoute({ ...server, hasExtensionPat: true, portalCredential: false })).toBe('patch');
+    // The portal could not be read: the token still works, so nobody is held up.
+    expect(azureReviewRoute({ ...server, hasExtensionPat: true, portalCredential: null })).toBe('patch');
+  });
+
+  it('on a company server, goes back to the extension token after the cloud failed', () => {
+    expect(azureReviewRoute({
+      ...server, hasExtensionPat: true, portalCredential: true, preferExtensionToken: true,
+    })).toBe('patch');
+    expect(azureReviewRoute({
+      ...server, hasExtensionPat: true, portalCredential: null, preferExtensionToken: true,
+    })).toBe('patch');
+    // Nothing to go back to without a token.
+    expect(azureReviewRoute({
+      ...server, hasExtensionPat: false, portalCredential: true, preferExtensionToken: true,
+    })).toBe('url');
   });
 
   it('uses the portal connection on a company server the same way as on cloud', () => {
@@ -151,9 +176,28 @@ describe('azureReviewRoute', () => {
     expect(azureReviewRoute({ ...server, portalCredential: null })).toBe('unverified');
   });
 
-  it('asks for a token with a local AI provider', () => {
+  it('with a local AI provider, only a token in the extension can read the pull request', () => {
     expect(azureReviewRoute({ ...cloud, aiProvider: 'ollama', portalCredential: null })).toBe('token');
     expect(azureReviewRoute({ ...server, aiProvider: 'ollama', portalCredential: null })).toBe('token');
+    expect(azureReviewRoute({ ...server, aiProvider: 'ollama', hasExtensionPat: true, portalCredential: true })).toBe('patch');
+    expect(azureReviewRoute({ ...cloud, aiProvider: 'ollama', hasExtensionPat: true, portalCredential: null })).toBe('patch');
+  });
+});
+
+describe('shouldRetryServerReviewWithExtensionToken', () => {
+  const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false, unreachable: false, authFailure: false };
+
+  it('retries when the cloud could not reach the server or the server refused the portal connection', () => {
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true })).toBe(true);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, authFailure: true })).toBe(true);
+  });
+
+  it('does not retry without a token, twice, on cloud hosts, or for other failures', () => {
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true, hasExtensionPat: false })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true, alreadyRetried: true })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, authFailure: true, serverUrlReview: false })).toBe(false);
+    // A usage limit, a pull request that is too large, a server error: the token changes nothing.
+    expect(shouldRetryServerReviewWithExtensionToken(failed)).toBe(false);
   });
 });
 

@@ -2253,7 +2253,11 @@ function dismissIntegratedReviewLoadingUI() {
  * Fetches code changes and sends them for AI review
  * Supports both GitLab (patch) and Azure DevOps (API) platforms
  */
-async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggered = false) {
+async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggered = false, options = {}) {
+  // Set by this function itself when it runs again after ThinkReview Cloud failed to read a
+  // company Azure DevOps Server: this run reads it with the token saved in the extension.
+  const serverExtensionTokenRetry = options.serverExtensionTokenRetry === true;
+
   // An automatic review scheduled on a PR page can fire after the user has moved to a non-PR page.
   // Nothing was asked for there, so don't show (or report to GA4/Honeybadger) an "Unsupported platform" failure.
   if (isAutoTriggered && !isSupportedPage()) {
@@ -2288,6 +2292,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   
   const reviewStartedAt = Date.now();
   const reviewTrigger = isAutoTriggered ? 'auto' : 'manual';
+  // Set when this run should be followed by one that reads the server with the extension token.
+  let retryServerReviewWithExtensionToken = false;
   // Where a failure happened, for review_failed (see REVIEW_STAGES in utils/review-failure.js)
   let reviewStage = 'setup';
   let reviewMode = 'patch';
@@ -2317,6 +2323,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     let useUrlReview = false;
     // A URL review of a company Azure DevOps Server: ThinkReview Cloud has to reach that server.
     let azureServerUrlReview = false;
+    // That server also has a token saved in the extension, to fall back on if the cloud fails.
+    let azureServerHasExtensionPat = false;
 
     if (platformDetector && platformDetector.isOnGitLabMRPage()) {
       // GitLab: fetch patch file
@@ -2369,15 +2377,18 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       const azureToken = await getAzureDevOpsToken();
       const hasExtensionPat = Boolean(azureToken) && azureToken !== DUMMY_AZURE_DEVOPS_TOKEN;
 
-      // Portal Integrations (OAuth/PAT) read the pull request from ThinkReview Cloud, on
-      // Azure DevOps Services and on a company server alike, unless the user saved an
-      // extension PAT (the local-diff path). A server needs a connection for its own host.
+      // Portal Integrations (OAuth/PAT) read the pull request from ThinkReview Cloud. On
+      // Azure DevOps Services an extension PAT (the local-diff path) comes first. On a company
+      // server the portal connection for that server's own host comes first, and the
+      // extension PAT is the fallback, so the portal is asked there even when a PAT is saved.
       const { azureReviewRoute } = await import(chrome.runtime.getURL('utils/integration-status.js'));
-      const needsPortalCheck = aiProvider === 'cloud' && !hasExtensionPat;
+      const needsPortalCheck = aiProvider === 'cloud'
+        && (isAzureServices ? !hasExtensionPat : !serverExtensionTokenRetry);
       const azureRoute = azureReviewRoute({
         isServicesHost: isAzureServices,
         aiProvider,
         hasExtensionPat,
+        preferExtensionToken: serverExtensionTokenRetry,
         portalCredential: needsPortalCheck
           ? await portalCredentialState('azureDevOps', isAzureServices ? undefined : hostname)
           : null
@@ -2404,6 +2415,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         dbgLog('Azure DevOps: using reviewUrlCode (portal Integrations)', { server: !isAzureServices });
         useUrlReview = true;
         azureServerUrlReview = !isAzureServices;
+        azureServerHasExtensionPat = !isAzureServices && hasExtensionPat;
         reviewMode = 'url';
         codeContent = '';
       } else {
@@ -2693,7 +2705,24 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         return;
       }
       if (azureServerUrlReview) {
-        const { isGitHostUnreachableText, serverErrorMessage } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        const { isGitHostUnreachableText, serverErrorMessage, shouldRetryServerReviewWithExtensionToken } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        // The portal connection came first and did not work from the cloud. A token saved in
+        // the extension can still read the pull request from this browser, so use it now.
+        if (shouldRetryServerReviewWithExtensionToken({
+          serverUrlReview: azureServerUrlReview,
+          hasExtensionPat: azureServerHasExtensionPat,
+          alreadyRetried: serverExtensionTokenRetry,
+          unreachable: isGitHostUnreachableText(gitAuthErrorText),
+          authFailure: looksLikeAzureGitAuth,
+        })) {
+          dbgLog('Azure DevOps Server: cloud review failed, retrying with the extension token');
+          trackAnalytics('azure_server_extension_token_fallback', {
+            trigger: reviewTrigger,
+            reason: isGitHostUnreachableText(gitAuthErrorText) ? 'unreachable' : 'unauthorized'
+          });
+          retryServerReviewWithExtensionToken = true;
+          return;
+        }
         if (isGitHostUnreachableText(gitAuthErrorText)) {
           dbgLog('ThinkReview Cloud could not reach this Azure DevOps Server');
           trackAnalytics('integration_required', {
@@ -2969,6 +2998,15 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
 
     // Reset flag when done
     isReviewInProgress = false;
+
+    if (retryServerReviewWithExtensionToken) {
+      // A manual request made meanwhile is answered by this second run.
+      pendingManualReview = null;
+      fetchAndDisplayCodeReview(forceRegenerate, isAutoTriggered, { serverExtensionTokenRetry: true }).catch((err) => {
+        dbgWarn('Review with the extension token failed:', err?.message || err);
+      });
+      return;
+    }
 
     const pending = pendingManualReview;
     pendingManualReview = null;
