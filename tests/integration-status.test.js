@@ -13,6 +13,7 @@ import {
   selfHostedHostsFromIntegrations,
   serverErrorMessage,
   shouldRetryServerReviewWithExtensionToken,
+  serverRetryArguments,
 } from '../utils/integration-status.js';
 
 describe('cloudHostsFromIntegrations', () => {
@@ -321,5 +322,29 @@ describe('hasPortalConnectionForSavedServer', () => {
       azureDevOps: [{ authType: 'pat', profile: 'azure_server', baseUrl: 'https://devops.example.com/tfs', status: 'invalid' }],
     });
     expect(hasPortalConnectionForSavedServer(origins, ['https://devops.example.com'])).toBe(false);
+  });
+});
+
+describe('serverRetryArguments', () => {
+  it('repeats the first run when nothing was asked meanwhile', () => {
+    expect(serverRetryArguments({ forceRegenerate: false, isAutoTriggered: true, pendingManualReview: null }))
+      .toEqual({ forceRegenerate: false, isAutoTriggered: true });
+    expect(serverRetryArguments({ forceRegenerate: true, isAutoTriggered: false, pendingManualReview: null }))
+      .toEqual({ forceRegenerate: true, isAutoTriggered: false });
+  });
+
+  it('regenerates when a manual request queued during the first run asked for it', () => {
+    expect(serverRetryArguments({ forceRegenerate: false, isAutoTriggered: true, pendingManualReview: { forceRegenerate: true } }))
+      .toEqual({ forceRegenerate: true, isAutoTriggered: false });
+  });
+
+  it('counts the second run as manual once the user asked for a review', () => {
+    expect(serverRetryArguments({ forceRegenerate: false, isAutoTriggered: true, pendingManualReview: { forceRegenerate: false } }))
+      .toEqual({ forceRegenerate: false, isAutoTriggered: false });
+  });
+
+  it('keeps a regeneration the first run already asked for', () => {
+    expect(serverRetryArguments({ forceRegenerate: true, isAutoTriggered: false, pendingManualReview: { forceRegenerate: false } }))
+      .toEqual({ forceRegenerate: true, isAutoTriggered: false });
   });
 });

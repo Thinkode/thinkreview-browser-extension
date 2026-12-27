@@ -2294,6 +2294,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   const reviewTrigger = isAutoTriggered ? 'auto' : 'manual';
   // Set when this run should be followed by one that reads the server with the extension token.
   let retryServerReviewWithExtensionToken = false;
+  let serverRetryArgumentsFn = null;
   // Where a failure happened, for review_failed (see REVIEW_STAGES in utils/review-failure.js)
   let reviewStage = 'setup';
   let reviewMode = 'patch';
@@ -2630,7 +2631,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       force_regenerate: forceRegenerate ? 1 : 0
     });
     reviewStage = 'review';
-    if (isAutoTriggered) {
+    // The second run of a server review is the same review, so it is not counted as a new start.
+    if (isAutoTriggered && !serverExtensionTokenRetry) {
       trackAnalytics('auto_start_review_triggered', {
         context: 'auto_review',
         platform,
@@ -2705,7 +2707,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         return;
       }
       if (azureServerUrlReview) {
-        const { isGitHostUnreachableText, serverErrorMessage, shouldRetryServerReviewWithExtensionToken } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        const { isGitHostUnreachableText, serverErrorMessage, shouldRetryServerReviewWithExtensionToken, serverRetryArguments } = await import(chrome.runtime.getURL('utils/integration-status.js'));
         // The portal connection came first and did not work from the cloud. A token saved in
         // the extension can still read the pull request from this browser, so use it now.
         if (shouldRetryServerReviewWithExtensionToken({
@@ -2721,6 +2723,7 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
             reason: isGitHostUnreachableText(gitAuthErrorText) ? 'unreachable' : 'unauthorized'
           });
           retryServerReviewWithExtensionToken = true;
+          serverRetryArgumentsFn = serverRetryArguments;
           return;
         }
         if (isGitHostUnreachableText(gitAuthErrorText)) {
@@ -2999,10 +3002,11 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     // Reset flag when done
     isReviewInProgress = false;
 
-    if (retryServerReviewWithExtensionToken) {
-      // A manual request made meanwhile is answered by this second run.
+    if (retryServerReviewWithExtensionToken && serverRetryArgumentsFn) {
+      // A manual request made meanwhile is answered by this second run, with what it asked for.
+      const retry = serverRetryArgumentsFn({ forceRegenerate, isAutoTriggered, pendingManualReview });
       pendingManualReview = null;
-      fetchAndDisplayCodeReview(forceRegenerate, isAutoTriggered, { serverExtensionTokenRetry: true }).catch((err) => {
+      fetchAndDisplayCodeReview(retry.forceRegenerate, retry.isAutoTriggered, { serverExtensionTokenRetry: true }).catch((err) => {
         dbgWarn('Review with the extension token failed:', err?.message || err);
       });
       return;

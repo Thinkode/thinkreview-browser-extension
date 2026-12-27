@@ -263,6 +263,20 @@ export function shouldRetryServerReviewWithExtensionToken({
 }
 
 /**
+ * Arguments for the second run of a server review (the one that uses the extension token).
+ * A manual request the user made while the first run was in flight is answered by this
+ * second run, so its wishes win: regenerate when either run asked for it, and count the
+ * run as manual once the user asked for it.
+ */
+export function serverRetryArguments({ forceRegenerate, isAutoTriggered, pendingManualReview }) {
+  const queued = pendingManualReview || null;
+  return {
+    forceRegenerate: Boolean(forceRegenerate || (queued && queued.forceRegenerate)),
+    isAutoTriggered: Boolean(isAutoTriggered && !queued),
+  };
+}
+
+/**
  * True when a URL review failed because ThinkReview cloud could not open a connection
  * to the Git server (a server inside a company network, a private DNS name, a certificate
  * the cloud does not trust), as opposed to the server answering with an error.
