@@ -8,7 +8,8 @@ const PORTAL_INTEGRATIONS_URL = 'https://portal.thinkreview.dev/integrations';
  * Shows Azure DevOps token configuration error with helpful UI
  * @param {Function} stopEnhancedLoader - Function to stop the enhanced loader if running
  * @param {string|null} extraInfo - Optional detail text from Azure DevOps
- * @param {'pat'|'integration'} [kind='pat'] - PAT popup vs portal Integrations
+ * @param {'pat'|'integration'|'unauthorized'|'unreachable'} [kind='pat'] - PAT popup vs portal Integrations;
+ *   'unreachable' when ThinkReview cloud could not reach a company server (PAT popup)
  */
 export function showAzureDevOpsTokenError(stopEnhancedLoader = null, extraInfo = null, kind = 'pat') {
   // Stop the enhanced loader if it's running
@@ -37,10 +38,7 @@ export function showAzureDevOpsTokenError(stopEnhancedLoader = null, extraInfo =
     }
   }
   
-  updateTokenErrorKind(
-    tokenError,
-    kind === 'unauthorized' || kind === 'integration' ? kind : 'pat'
-  );
+  updateTokenErrorKind(tokenError, kind);
   updateTokenErrorDetails(tokenError, extraInfo);
   
   // Show the token error
@@ -276,7 +274,7 @@ function createLearnLink() {
 }
 
 function updateTokenErrorKind(container, kind) {
-  const resolvedKind = kind === 'unauthorized' || kind === 'integration' ? kind : 'pat';
+  const resolvedKind = ['unauthorized', 'integration', 'unreachable'].includes(kind) ? kind : 'pat';
   container.dataset.errorKind = resolvedKind;
 
   const heading = container.querySelector('.azure-devops-token-heading');
@@ -319,10 +317,17 @@ function updateTokenErrorKind(container, kind) {
     return;
   }
 
-  if (heading) heading.textContent = 'Azure DevOps Personal Access Token Issue';
+  // 'unreachable' keeps the token buttons below: a token saved in the extension is the fix.
+  const unreachable = resolvedKind === 'unreachable';
+  if (heading) {
+    heading.textContent = unreachable
+      ? "ThinkReview can't reach this server"
+      : 'Azure DevOps Personal Access Token Issue';
+  }
   if (description) {
-    description.textContent =
-      'Your Azure DevOps Personal Access Token is incorrect, missing, expired, or does not have access to this organization/project.';
+    description.textContent = unreachable
+      ? 'Your connection in the ThinkReview portal is used from ThinkReview cloud, and the cloud could not reach this Azure DevOps Server. If the server is only reachable inside your network, save a Personal Access Token in the extension popup: the review then reads the pull request from your browser.'
+      : 'Your Azure DevOps Personal Access Token is incorrect, missing, expired, or does not have access to this organization/project.';
   }
   if (settingsButton) {
     settingsButton.innerHTML = `
@@ -361,7 +366,9 @@ function updateTokenErrorDetails(container, extraInfo) {
   if (extraInfo && extraInfo.trim().length > 0) {
     const trimmed = extraInfo.trim();
     const displayText = trimmed.length > 320 ? `${trimmed.slice(0, 317)}…` : trimmed;
-    extraElement.textContent = `Details from Azure DevOps: ${displayText}`;
+    extraElement.textContent = container.dataset.errorKind === 'unreachable'
+      ? `Details: ${displayText}`
+      : `Details from Azure DevOps: ${displayText}`;
     extraElement.style.display = 'block';
   } else {
     extraElement.textContent = '';

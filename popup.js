@@ -8,7 +8,7 @@ import { dbgLog, dbgWarn, dbgError } from './utils/logger.js';
 import { clampTemperature, clampTopP, clampTopK } from './utils/ollama-options.js';
 import { normalizeGatewayBaseUrl, canUseEnterpriseGatewayFromStorage } from './utils/enterprise-gateway.js';
 import { getThinkReviewAuthHeaders } from './utils/extension-auth.js';
-import { azureHostBadges, cloudHostsFromIntegrations, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
+import { azureHostBadges, azureServerOriginsFromIntegrations, azureServerOriginsToAllow, cloudHostsFromIntegrations, hasPortalConnectionForSavedServer, selfHostedHostsFromIntegrations } from './utils/integration-status.js';
 import { BITBUCKET_ORIGINS, rememberBitbucketAllowed } from './utils/bitbucket-access.js';
 
 // Timing constants (in milliseconds)
@@ -1534,15 +1534,24 @@ function trackAzureDevOpsDomainInCloud(domain, action) {
   }).catch(err => dbgWarn('Error checking login status for cloud tracking:', err));
 }
 
-async function addAzureDevOpsDomain() {
+/**
+ * @param {string|Event} [portalOrigin] - origin of a server saved in the portal (the Allow
+ *   button). It was already parsed as a URL there, so it skips the check for typed text,
+ *   which does not accept every host a company server can have (an IP address, a short
+ *   intranet name). The Add button passes its click event, which is ignored.
+ */
+async function addAzureDevOpsDomain(portalOrigin) {
   if (isAddingAzureDomain) return;
 
   const domainInput = document.getElementById('azure-domain-input');
   const addButton = document.getElementById('add-azure-domain-btn');
   const originalButtonText = addButton?.textContent ?? 'Add';
-  const inputValue = domainInput?.value?.trim()?.toLowerCase() ?? '';
+  const fromPortal = typeof portalOrigin === 'string' && portalOrigin.trim().length > 0;
+  const inputValue = fromPortal
+    ? portalOrigin.trim().toLowerCase()
+    : (domainInput?.value?.trim()?.toLowerCase() ?? '');
 
-  if (!validateDomainInput(inputValue)) {
+  if (!fromPortal && !validateDomainInput(inputValue)) {
     showMessage('Enter a valid domain (e.g. devops.companyname.com)', 'error');
     return;
   }
@@ -1586,7 +1595,7 @@ async function addAzureDevOpsDomain() {
 
     chrome.runtime.sendMessage({ type: 'UPDATE_CONTENT_SCRIPTS' });
 
-    if (domainInput) domainInput.value = '';
+    if (domainInput && !fromPortal) domainInput.value = '';
     renderAzureDevOpsDomainList(updatedCustomDomains);
     showMessage('Domain added. You may need to reload Azure DevOps pages for changes to take effect.', 'success');
   } catch (error) {
@@ -3050,7 +3059,7 @@ function showPlatformView(platform) {
     const desc = document.getElementById('azure-shared-token-desc');
     if (desc) {
       desc.textContent = platform === 'azure-server'
-        ? 'Required for Azure DevOps Server. This is the same token used for cloud.'
+        ? 'Optional when your server is connected in the ThinkReview portal and ThinkReview can reach it from the internet. Needed when the server is only reachable inside your network. This is the same token used for cloud.'
         : 'Optional on cloud: use a PAT for a personal Microsoft account, or to limit the token to one organization. The same saved token is used for Azure DevOps Server.';
     }
   }
@@ -3105,6 +3114,30 @@ function showPortalHosts(elementId, hosts) {
   el.textContent = `Connected in ThinkReview: ${hosts.join(', ')}`;
 }
 
+/**
+ * Servers connected in the portal that this browser has not allowed yet, each with one button.
+ * The browser grants access to a company domain only from a click inside the extension, so the
+ * portal connection cannot do this part; the button saves typing the domain again.
+ */
+function renderAzureServerPortalAllow(origins, savedDomains) {
+  const el = document.getElementById('azure-server-portal-allow');
+  if (!el) return;
+  const pending = azureServerOriginsToAllow(origins, savedDomains);
+  el.textContent = '';
+  el.style.display = pending.length ? 'block' : 'none';
+  pending.forEach((origin) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'add-domain-btn portal-allow-btn';
+    button.textContent = `Allow ThinkReview on ${origin.replace(/^https:\/\//, '')}`;
+    button.addEventListener('click', () => {
+      // No await before this call: the permission request needs the click's user gesture.
+      addAzureDevOpsDomain(origin).then(() => computePlatformStatuses());
+    });
+    el.appendChild(button);
+  });
+}
+
 function setConnectControl(platform, connected) {
   const button = document.querySelector(`[data-connect-platform="${platform}"]`);
   if (!button) return;
@@ -3130,10 +3163,12 @@ async function computePlatformStatuses() {
 
     let portalHosts = { github: false, gitlab: false, bitbucket: false, azure: false };
     let selfHosted = { github: [], gitlab: [], azure: [], bitbucket: [] };
+    let azureServerOrigins = [];
     try {
       const integrations = await fetchPortalIntegrations();
       portalHosts = cloudHostsFromIntegrations(integrations);
       selfHosted = selfHostedHostsFromIntegrations(integrations);
+      azureServerOrigins = azureServerOriginsFromIntegrations(integrations);
     } catch (err) {
       dbgWarn('Could not load portal integrations:', err);
     }
@@ -3141,12 +3176,15 @@ async function computePlatformStatuses() {
     showPortalHosts('github-enterprise-portal-status', selfHosted.github);
     showPortalHosts('gitlab-self-managed-portal-status', selfHosted.gitlab);
     showPortalHosts('azure-server-portal-status', selfHosted.azure);
+    renderAzureServerPortalAllow(azureServerOrigins, result.azureDevOpsDomains);
     showPortalHosts('bitbucket-dc-portal-status', selfHosted.bitbucket);
 
     setBadge('github-com', portalHosts.github ? 'connected' : 'connect');
     setBadge('gitlab-com', portalHosts.gitlab ? 'connected' : 'connect');
     const azureBadges = azureHostBadges({
       portalConnected: portalHosts.azure,
+      // Only a usable connection for a server added here: the same rule a review follows.
+      portalServerConnected: hasPortalConnectionForSavedServer(azureServerOrigins, result.azureDevOpsDomains),
       localToken: result.azureDevOpsToken,
       serverDomains: result.azureDevOpsDomains,
     });
@@ -3163,8 +3201,8 @@ async function computePlatformStatuses() {
     const gitlabSMReady = (Array.isArray(gitlabDomains) && gitlabDomains.length > 0) || selfHosted.gitlab.length > 0;
     setBadge('gitlab-self-managed', gitlabSMReady ? 'connected' : 'setup');
 
-    const azureServerReady = azureBadges.server === 'ready' || selfHosted.azure.length > 0;
-    setBadge('azure-server', azureServerReady ? 'connected' : 'setup');
+    // A portal connection without the domain is not ready: the extension never runs on that server.
+    setBadge('azure-server', azureBadges.server === 'ready' ? 'connected' : 'setup');
 
     const bitbucketConfigured = portalHosts.bitbucket || (result.bitbucketEnabled &&
       (result.bitbucketToken || result.bitbucketEmail));

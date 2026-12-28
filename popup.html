@@ -759,8 +759,9 @@
           <h4 class="host-panel-title">Your Azure DevOps domain</h4>
           <div data-shared-slot="azure-token"></div>
           <div class="platform-subsection">
-            <p class="settings-description">Add your server domain. The personal access token above is the same one saved for cloud.</p>
+            <p class="settings-description">Add your server domain so ThinkReview can run on it. The pull request is read with your connection in the ThinkReview portal, or with the personal access token above.</p>
             <p id="azure-server-portal-status" class="portal-credential-status" style="display:none;"></p>
+            <div id="azure-server-portal-allow" class="portal-allow-list" style="display:none;"></div>
             <div class="domain-input-section" style="margin-top:10px;">
               <input type="text" id="azure-domain-input" placeholder="e.g., devops.mycompany.com" class="domain-input">
               <button id="add-azure-domain-btn" class="add-domain-btn">Add</button>

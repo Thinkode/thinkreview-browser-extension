@@ -209,6 +209,50 @@
       sendBitbucketPermissionMessage('OPEN_BITBUCKET_PERMISSION');
     });
 
+    // Setup for a company's own Git server (GitLab self-managed, Azure DevOps Server, GitHub
+    // Enterprise Server): same handshake as Bitbucket, with the kind of server and its address
+    // sent by the portal. Both are echoed back so the portal can tell its replies apart.
+    const readHostPermissionRequest = (event) => {
+      try {
+        const detail = event && event.detail;
+        if (!detail || typeof detail.platform !== 'string' || typeof detail.serverUrl !== 'string') return null;
+        return { platform: detail.platform, serverUrl: detail.serverUrl };
+      } catch (_) {
+        return null;
+      }
+    };
+    const sendHostPermissionMessage = (type, event) => {
+      const request = readHostPermissionRequest(event);
+      if (!request) return;
+      const reply = (detail) => dispatchToPage('thinkreview-host-permission-status', { ...request, ...detail });
+      if (!canMessageExtension()) {
+        reply({ supported: false });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({ type, ...request }, (response) => {
+          if (chrome.runtime.lastError || !response || response.success !== true) {
+            reply({ supported: true, error: true });
+            return;
+          }
+          reply({
+            supported: true,
+            allowed: response.allowed === true,
+            opened: response.opened === true,
+          });
+        });
+      } catch (error) {
+        dbgWarn('Server permission message failed:', error);
+        reply({ supported: false });
+      }
+    };
+    window.addEventListener('thinkreview-check-host-permission', (event) => {
+      sendHostPermissionMessage('GET_HOST_PERMISSION', event);
+    });
+    window.addEventListener('thinkreview-open-host-permission', (event) => {
+      sendHostPermissionMessage('OPEN_HOST_PERMISSION', event);
+    });
+
     // Maximum age for auth data (5 minutes)
     const MAX_AUTH_AGE = 5 * 60 * 1000;
   

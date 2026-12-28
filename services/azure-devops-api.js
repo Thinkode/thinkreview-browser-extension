@@ -30,7 +30,7 @@ export class AzureDevOpsAPI {
     this.token = null;
     this.apiVersion = DEFAULT_API_VERSION;
     this.isInitialized = false;
-    /** @type {Promise<void>|null} One-time promise for lazy project resolution (on-prem when project not in URL) */
+    /** @type {Promise<void>|null} Lazy project resolution for the current setup (on-prem when project not in URL); cleared by init */
     this._projectResolutionPromise = null;
   }
 
@@ -53,6 +53,10 @@ export class AzureDevOpsAPI {
     this.organization = organization;
     this.project = project || null;
     this.repository = repository;
+    // This instance is shared and set up again for every review. A project looked up for the
+    // previous setup (or a lookup that failed) must not stand in for this one: without this,
+    // a second review on /{collection}/_git/{repo} went out with no project at all.
+    this._projectResolutionPromise = null;
     const scheme = (protocol && (protocol === 'http:' || protocol === 'https:')) ? protocol : 'https:';
 
     // Determine base URL based on hostname or organization

@@ -280,6 +280,12 @@ async function showAzureGitAuthErrorUi(stopEnhancedLoader, errorText, fallbackKi
       mod = null;
     }
   }
+  // The cloud could not open a connection to a company server: only a token saved in the
+  // extension can work, so this prompt points at the extension and not at the portal.
+  if (fallbackKind === 'unreachable' && mod?.showAzureDevOpsTokenError) {
+    mod.showAzureDevOpsTokenError(stopEnhancedLoader, errorText, 'unreachable');
+    return true;
+  }
   const kind = typeof mod?.azureGitAuthErrorKind === 'function'
     ? mod.azureGitAuthErrorKind(errorText)
     : (fallbackKind || 'unauthorized');
@@ -301,6 +307,19 @@ const URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS = 15000;
  * @param {'bitbucket'|'azureDevOps'} platformKey
  */
 async function isUrlReviewCredentialMissing(platformKey) {
+  return (await portalCredentialState(platformKey)) === false;
+}
+
+/**
+ * Whether portal Integrations hold a usable credential for this platform: true, false,
+ * or null when it could not be checked. With a hostname the credential must be saved for
+ * that host, as a self-hosted server needs.
+ *
+ * @param {'bitbucket'|'azureDevOps'} platformKey
+ * @param {string} [hostname]
+ * @returns {Promise<boolean|null>}
+ */
+async function portalCredentialState(platformKey, hostname) {
   try {
     const resp = await Promise.race([
       new Promise((resolve) => {
@@ -310,12 +329,14 @@ async function isUrlReviewCredentialMissing(platformKey) {
       }),
       new Promise((resolve) => setTimeout(() => resolve(null), URL_REVIEW_CREDENTIAL_LOOKUP_TIMEOUT_MS)),
     ]);
-    if (!resp || !resp.success) return false;
-    const { hasUsableUrlReviewCredential } = await import(chrome.runtime.getURL('utils/integration-status.js'));
-    return hasUsableUrlReviewCredential(resp.integrations, platformKey) === false;
+    if (!resp || !resp.success) return null;
+    const status = await import(chrome.runtime.getURL('utils/integration-status.js'));
+    return hostname
+      ? status.hasPortalCredentialForHost(resp.integrations, platformKey, hostname)
+      : status.hasUsableUrlReviewCredential(resp.integrations, platformKey);
   } catch (error) {
-    dbgWarn('Portal integration pre-check failed; continuing with URL review:', error);
-    return false;
+    dbgWarn('Portal integration pre-check failed:', error);
+    return null;
   }
 }
 
@@ -2232,7 +2253,11 @@ function dismissIntegratedReviewLoadingUI() {
  * Fetches code changes and sends them for AI review
  * Supports both GitLab (patch) and Azure DevOps (API) platforms
  */
-async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggered = false) {
+async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggered = false, options = {}) {
+  // Set by this function itself when it runs again after ThinkReview Cloud failed to read a
+  // company Azure DevOps Server: this run reads it with the token saved in the extension.
+  const serverExtensionTokenRetry = options.serverExtensionTokenRetry === true;
+
   // An automatic review scheduled on a PR page can fire after the user has moved to a non-PR page.
   // Nothing was asked for there, so don't show (or report to GA4/Honeybadger) an "Unsupported platform" failure.
   if (isAutoTriggered && !isSupportedPage()) {
@@ -2267,6 +2292,9 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
   
   const reviewStartedAt = Date.now();
   const reviewTrigger = isAutoTriggered ? 'auto' : 'manual';
+  // Set when this run should be followed by one that reads the server with the extension token.
+  let retryServerReviewWithExtensionToken = false;
+  let serverRetryArgumentsFn = null;
   // Where a failure happened, for review_failed (see REVIEW_STAGES in utils/review-failure.js)
   let reviewStage = 'setup';
   let reviewMode = 'patch';
@@ -2294,6 +2322,10 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
     let codeContent = '';
     let reviewId = null;
     let useUrlReview = false;
+    // A URL review of a company Azure DevOps Server: ThinkReview Cloud has to reach that server.
+    let azureServerUrlReview = false;
+    // That server also has a token saved in the extension, to fall back on if the cloud fails.
+    let azureServerHasExtensionPat = false;
 
     if (platformDetector && platformDetector.isOnGitLabMRPage()) {
       // GitLab: fetch patch file
@@ -2346,23 +2378,45 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       const azureToken = await getAzureDevOpsToken();
       const hasExtensionPat = Boolean(azureToken) && azureToken !== DUMMY_AZURE_DEVOPS_TOKEN;
 
-      // Azure DevOps Services + ThinkReview Cloud: portal Integrations (OAuth/PAT)
-      // unless the user saved an extension PAT (original local-diff path).
-      if (isAzureServices && aiProvider === 'cloud' && !hasExtensionPat) {
-        if (await isUrlReviewCredentialMissing('azureDevOps')) {
-          dbgLog('Azure DevOps Services: no portal credential, showing connect prompt');
-          trackAnalytics('integration_required', {
-            context: 'code_review',
-            trigger: reviewTrigger,
-            platform: 'azure',
-            stage: 'precheck'
-          });
-          const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
-          if (shown) return;
-          throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
-        }
-        dbgLog('Azure DevOps Services: using reviewUrlCode (portal Integrations)');
+      // Portal Integrations (OAuth/PAT) read the pull request from ThinkReview Cloud. On
+      // Azure DevOps Services an extension PAT (the local-diff path) comes first. On a company
+      // server the portal connection for that server's own host comes first, and the
+      // extension PAT is the fallback, so the portal is asked there even when a PAT is saved.
+      const { azureReviewRoute } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+      const needsPortalCheck = aiProvider === 'cloud'
+        && (isAzureServices ? !hasExtensionPat : !serverExtensionTokenRetry);
+      const azureRoute = azureReviewRoute({
+        isServicesHost: isAzureServices,
+        aiProvider,
+        hasExtensionPat,
+        preferExtensionToken: serverExtensionTokenRetry,
+        portalCredential: needsPortalCheck
+          ? await portalCredentialState('azureDevOps', isAzureServices ? undefined : hostname)
+          : null
+      });
+      if (azureRoute === 'unverified') {
+        // The portal could not be read (offline, timeout): not the same as "not connected".
+        throw new Error(
+          "ThinkReview couldn't check your connection for this Azure DevOps Server. Check your network and try again, or save a Personal Access Token in the extension popup."
+        );
+      }
+      if (azureRoute === 'connect') {
+        dbgLog('Azure DevOps: no portal credential for this host, showing connect prompt');
+        trackAnalytics('integration_required', {
+          context: 'code_review',
+          trigger: reviewTrigger,
+          platform: 'azure',
+          stage: 'precheck'
+        });
+        const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, '', 'integration');
+        if (shown) return;
+        throw new Error('Connect Azure DevOps in ThinkReview Integrations, or save a Personal Access Token in the extension popup.');
+      }
+      if (azureRoute === 'url') {
+        dbgLog('Azure DevOps: using reviewUrlCode (portal Integrations)', { server: !isAzureServices });
         useUrlReview = true;
+        azureServerUrlReview = !isAzureServices;
+        azureServerHasExtensionPat = !isAzureServices && hasExtensionPat;
         reviewMode = 'url';
         codeContent = '';
       } else {
@@ -2577,7 +2631,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       force_regenerate: forceRegenerate ? 1 : 0
     });
     reviewStage = 'review';
-    if (isAutoTriggered) {
+    // The second run of a server review is the same review, so it is not counted as a new start.
+    if (isAutoTriggered && !serverExtensionTokenRetry) {
       trackAnalytics('auto_start_review_triggered', {
         context: 'auto_review',
         platform,
@@ -2650,6 +2705,53 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           );
         }
         return;
+      }
+      if (azureServerUrlReview) {
+        const { isGitHostUnreachableText, isServerAddressProblemText, SERVER_ADDRESS_PROBLEM_MESSAGE, serverErrorMessage, shouldRetryServerReviewWithExtensionToken, serverRetryArguments } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        const serverAddressProblem = isServerAddressProblemText(gitAuthErrorText);
+        // The portal connection came first and the cloud review failed. A token saved in the
+        // extension is how this server was read before, so it is used now, whatever failed.
+        if (shouldRetryServerReviewWithExtensionToken({
+          serverUrlReview: azureServerUrlReview,
+          hasExtensionPat: azureServerHasExtensionPat,
+          alreadyRetried: serverExtensionTokenRetry,
+          accountLimit: Boolean(bgResponse?.isPatchTooLarge || bgResponse?.isLimitExceeded),
+        })) {
+          dbgLog('Azure DevOps Server: cloud review failed, retrying with the extension token');
+          trackAnalytics('azure_server_extension_token_fallback', {
+            trigger: reviewTrigger,
+            reason: isGitHostUnreachableText(gitAuthErrorText)
+              ? 'unreachable'
+              : (serverAddressProblem ? 'address' : (looksLikeAzureGitAuth ? 'unauthorized' : 'other'))
+          });
+          retryServerReviewWithExtensionToken = true;
+          serverRetryArgumentsFn = serverRetryArguments;
+          return;
+        }
+        if (isGitHostUnreachableText(gitAuthErrorText)) {
+          dbgLog('ThinkReview Cloud could not reach this Azure DevOps Server');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'azure',
+            stage: 'server_unreachable'
+          });
+          const shown = await showAzureGitAuthErrorUi(stopEnhancedLoader, serverErrorMessage(gitAuthErrorText), 'unreachable');
+          if (shown) return;
+          throw new Error(
+            'ThinkReview could not reach this Azure DevOps Server from the cloud. Save a Personal Access Token in the extension popup to review from your browser.'
+          );
+        }
+        if (serverAddressProblem) {
+          dbgLog('The server address saved in the portal has no Git API behind it');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'azure',
+            stage: 'server_address'
+          });
+          throw new Error(SERVER_ADDRESS_PROBLEM_MESSAGE);
+        }
       }
       if (looksLikeAzureGitAuth && platformDetector && platformDetector.isOnAzureDevOpsPRPage()) {
         dbgLog('Git credentials unavailable for URL review');
@@ -2911,6 +3013,16 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
 
     // Reset flag when done
     isReviewInProgress = false;
+
+    if (retryServerReviewWithExtensionToken && serverRetryArgumentsFn) {
+      // A manual request made meanwhile is answered by this second run, with what it asked for.
+      const retry = serverRetryArgumentsFn({ forceRegenerate, isAutoTriggered, pendingManualReview });
+      pendingManualReview = null;
+      fetchAndDisplayCodeReview(retry.forceRegenerate, retry.isAutoTriggered, { serverExtensionTokenRetry: true }).catch((err) => {
+        dbgWarn('Review with the extension token failed:', err?.message || err);
+      });
+      return;
+    }
 
     const pending = pendingManualReview;
     pendingManualReview = null;
