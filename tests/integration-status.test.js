@@ -187,19 +187,20 @@ describe('azureReviewRoute', () => {
 });
 
 describe('shouldRetryServerReviewWithExtensionToken', () => {
-  const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false, unreachable: false, authFailure: false };
+  const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false };
 
-  it('retries when the cloud could not reach the server or the server refused the portal connection', () => {
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true })).toBe(true);
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, authFailure: true })).toBe(true);
+  it('retries any failed cloud review of a server when a token is saved', () => {
+    // Unreachable, refused, a wrong address, a server error: the token read this server before.
+    expect(shouldRetryServerReviewWithExtensionToken(failed)).toBe(true);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, accountLimit: false })).toBe(true);
   });
 
-  it('does not retry without a token, twice, on cloud hosts, or for other failures', () => {
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true, hasExtensionPat: false })).toBe(false);
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, unreachable: true, alreadyRetried: true })).toBe(false);
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, authFailure: true, serverUrlReview: false })).toBe(false);
-    // A usage limit, a pull request that is too large, a server error: the token changes nothing.
-    expect(shouldRetryServerReviewWithExtensionToken(failed)).toBe(false);
+  it('does not retry without a token, twice, on cloud hosts, or for an account limit', () => {
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, hasExtensionPat: false })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, alreadyRetried: true })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, serverUrlReview: false })).toBe(false);
+    // A usage limit or a pull request too large for the plan: the same account pays either way.
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, accountLimit: true })).toBe(false);
   });
 });
 
@@ -360,10 +361,10 @@ describe('a server address without a Git API', () => {
   });
 
   it('is answered with the extension token when one is saved', () => {
-    const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false, unreachable: false, authFailure: false };
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true })).toBe(true);
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true, hasExtensionPat: false })).toBe(false);
-    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true, alreadyRetried: true })).toBe(false);
+    const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false };
+    expect(shouldRetryServerReviewWithExtensionToken(failed)).toBe(true);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, hasExtensionPat: false })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, alreadyRetried: true })).toBe(false);
   });
 });
 
@@ -383,5 +384,35 @@ describe('review findings on the server fallback', () => {
       ],
     });
     expect(origins).toEqual(['https://tfs.example.com']);
+  });
+});
+
+describe('token users: the route on main against the route now', () => {
+  // main: a URL review only on Azure DevOps Services with ThinkReview Cloud and no token saved.
+  const routeOnMain = ({ isServicesHost, aiProvider, hasExtensionPat }) => (
+    isServicesHost && aiProvider === 'cloud' && !hasExtensionPat ? 'url' : 'patch'
+  );
+  const cases = [];
+  [true, false].forEach((isServicesHost) => {
+    ['cloud', 'ollama', 'openai'].forEach((aiProvider) => {
+      [true, false, null].forEach((portalCredential) => {
+        cases.push({ isServicesHost, aiProvider, hasExtensionPat: true, portalCredential });
+      });
+    });
+  });
+
+  it('keeps the token route for every token user except a server that is also connected in the portal', () => {
+    const changed = cases.filter((c) => azureReviewRoute(c) !== routeOnMain(c));
+    expect(cases.every((c) => routeOnMain(c) === 'patch')).toBe(true);
+    expect(changed).toEqual([
+      { isServicesHost: false, aiProvider: 'cloud', hasExtensionPat: true, portalCredential: true },
+    ]);
+  });
+
+  it('gives that one case the token route back once the cloud attempt has failed', () => {
+    const input = { isServicesHost: false, aiProvider: 'cloud', hasExtensionPat: true, portalCredential: true };
+    expect(azureReviewRoute(input)).toBe('url');
+    expect(shouldRetryServerReviewWithExtensionToken({ serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false })).toBe(true);
+    expect(azureReviewRoute({ ...input, preferExtensionToken: true, portalCredential: null })).toBe('patch');
   });
 });

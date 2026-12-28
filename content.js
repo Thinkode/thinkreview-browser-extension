@@ -2709,20 +2709,20 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
       if (azureServerUrlReview) {
         const { isGitHostUnreachableText, isServerAddressProblemText, SERVER_ADDRESS_PROBLEM_MESSAGE, serverErrorMessage, shouldRetryServerReviewWithExtensionToken, serverRetryArguments } = await import(chrome.runtime.getURL('utils/integration-status.js'));
         const serverAddressProblem = isServerAddressProblemText(gitAuthErrorText);
-        // The portal connection came first and did not work from the cloud. A token saved in
-        // the extension can still read the pull request from this browser, so use it now.
+        // The portal connection came first and the cloud review failed. A token saved in the
+        // extension is how this server was read before, so it is used now, whatever failed.
         if (shouldRetryServerReviewWithExtensionToken({
           serverUrlReview: azureServerUrlReview,
           hasExtensionPat: azureServerHasExtensionPat,
           alreadyRetried: serverExtensionTokenRetry,
-          unreachable: isGitHostUnreachableText(gitAuthErrorText),
-          authFailure: looksLikeAzureGitAuth,
-          addressProblem: serverAddressProblem,
+          accountLimit: Boolean(bgResponse?.isPatchTooLarge || bgResponse?.isLimitExceeded),
         })) {
           dbgLog('Azure DevOps Server: cloud review failed, retrying with the extension token');
           trackAnalytics('azure_server_extension_token_fallback', {
             trigger: reviewTrigger,
-            reason: isGitHostUnreachableText(gitAuthErrorText) ? 'unreachable' : (serverAddressProblem ? 'address' : 'unauthorized')
+            reason: isGitHostUnreachableText(gitAuthErrorText)
+              ? 'unreachable'
+              : (serverAddressProblem ? 'address' : (looksLikeAzureGitAuth ? 'unauthorized' : 'other'))
           });
           retryServerReviewWithExtensionToken = true;
           serverRetryArgumentsFn = serverRetryArguments;

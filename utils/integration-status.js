@@ -250,19 +250,19 @@ export function azureReviewRoute({
 
 /**
  * Whether a failed cloud review of a company server should be tried again in the browser
- * with the token saved in the extension: there is such a token, it has not been tried yet
- * in this run, and the failure is one that token can get past (the cloud could not reach
- * the server, or the server refused the portal connection).
+ * with the token saved in the extension: there is such a token and it has not been tried
+ * yet in this run. Before the portal connection came first, that token was the only way
+ * this server was read, so whatever went wrong in the cloud (unreachable, refused, a wrong
+ * address, a server error) it gets its turn. The one exception is an account limit (usage
+ * limit, pull request too large on this plan): the same account pays for either route.
  */
 export function shouldRetryServerReviewWithExtensionToken({
   serverUrlReview,
   hasExtensionPat,
   alreadyRetried,
-  unreachable,
-  authFailure,
-  addressProblem,
+  accountLimit = false,
 }) {
-  return Boolean(serverUrlReview && hasExtensionPat && !alreadyRetried && (unreachable || authFailure || addressProblem));
+  return Boolean(serverUrlReview && hasExtensionPat && !alreadyRetried && !accountLimit);
 }
 
 /**
