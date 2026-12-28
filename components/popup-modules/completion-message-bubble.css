@@ -79,3 +79,7 @@
     transform: translateY(-50%) scale(1);
   }
 }
+
+#thinkreview-completion-bubble .thinkreview-completion-bubble-icon.is-check {
+  color: #22c55e;
+}

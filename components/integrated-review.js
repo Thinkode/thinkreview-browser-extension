@@ -2088,8 +2088,9 @@ async function refreshThinkReviewNewsBanner() {
  * Score popup, notification dot, shake, and completion bubble when panel is minimized.
  * @param {Object} review
  * @param {boolean} isSeverityFormat
+ * @param {boolean} [isPartial] - Only part of the changes was reviewed
  */
-async function runReviewCompletionEffects(review, isSeverityFormat) {
+async function runReviewCompletionEffects(review, isSeverityFormat, isPartial = false) {
   const panel = document.getElementById('gitlab-mr-integrated-review');
   if (!panel || !panel.classList.contains('thinkreview-panel-minimized-to-button')) {
     return;
@@ -2119,9 +2120,9 @@ async function runReviewCompletionEffects(review, isSeverityFormat) {
       effectsModule.runTriggerShake(triggerEl);
     }
     const bubbleModule = await import(chrome.runtime.getURL('components/popup-modules/completion-message-bubble.js'));
-    const text = bubbleModule.getCompletionBubbleText(review, isSeverityFormat);
+    const text = bubbleModule.getCompletionBubbleText(review, isSeverityFormat, { isPartial });
     if (text && triggerEl) {
-      bubbleModule.showBubble(triggerEl, text, 5000);
+      bubbleModule.showBubble(triggerEl, text, 5000, bubbleModule.getCompletionBubbleIcon(review, isSeverityFormat));
     }
   } catch (error) {
     dbgWarn('Failed to run completion effects (shake/bubble):', error);
@@ -2184,8 +2185,9 @@ function populateSuggestedQuestions(review) {
  * @param {HTMLElement|null} containers.suggestionsContainer
  * @param {HTMLElement|null} containers.securityContainer
  * @param {HTMLElement|null} containers.practicesContainer
+ * @param {boolean} [isPartial] - Only part of the changes was reviewed
  */
-async function renderSeverityReviewSections(review, containers) {
+async function renderSeverityReviewSections(review, containers, isPartial = false) {
   const {
     reviewMetricsContainer,
     severityContainer,
@@ -2219,6 +2221,19 @@ async function renderSeverityReviewSections(review, containers) {
         attachCopyButtonToItem,
         attachPostCommentButtonToItem,
         applySimpleSyntaxHighlighting,
+        isPartial,
+        onVerdictAction: (event, details = {}) => {
+          import(chrome.runtime.getURL('utils/analytics-service.js'))
+            .then((analyticsModule) => analyticsModule.trackUserAction(`review_verdict_${event}`, {
+              context: 'integrated_review_panel',
+              ...details
+            }))
+            .catch(() => {});
+          // Same request as the first suggested question, so both buttons give the same comment.
+          if (event === 'approval_comment') {
+            document.querySelector('#suggested-questions .static-question')?.click();
+          }
+        },
         onIssueClick: (plainText, severity) => {
           const severityLabel = severity === 'critical' ? 'critical issue'
             : severity === 'high' ? 'high issue'
@@ -2755,7 +2770,7 @@ async function displayIntegratedReview(
       suggestionsContainer,
       securityContainer,
       practicesContainer
-    });
+    }, wasForcedTruncated);
   } else {
     await renderScoringReviewLayout(review, {
       reviewMetricsContainer,
@@ -2770,7 +2785,7 @@ async function displayIntegratedReview(
 
   populateSuggestedQuestions(review);
 
-  await runReviewCompletionEffects(review, isSeverityFormat);
+  await runReviewCompletionEffects(review, isSeverityFormat, wasForcedTruncated);
 
   // Show initial review feedback buttons
   // Use mrUrl to query the review document
