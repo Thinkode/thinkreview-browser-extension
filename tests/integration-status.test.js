@@ -366,3 +366,22 @@ describe('a server address without a Git API', () => {
     expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true, alreadyRetried: true })).toBe(false);
   });
 });
+
+describe('review findings on the server fallback', () => {
+  it('treats a connection timeout as the cloud not reaching the server', () => {
+    expect(isGitHostUnreachableText('HTTP error 500: {"message":"timeout of 30000ms exceeded"}')).toBe(true);
+    expect(isGitHostUnreachableText('connect ECONNABORTED')).toBe(true);
+    expect(isGitHostUnreachableText('TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)')).toBe(true);
+    expect(isGitHostUnreachableText('Reviews-limits-exceeded')).toBe(false);
+  });
+
+  it('never offers a wildcard host saved in the portal', () => {
+    const origins = azureServerOriginsFromIntegrations({
+      azureDevOps: [
+        { authType: 'pat', profile: 'azure_server', baseUrl: 'https://*.example.com/tfs' },
+        { authType: 'pat', profile: 'azure_server', baseUrl: 'https://tfs.example.com/tfs' },
+      ],
+    });
+    expect(origins).toEqual(['https://tfs.example.com']);
+  });
+});

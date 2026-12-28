@@ -167,6 +167,8 @@ export function azureServerOriginsFromIntegrations(integrations) {
     if (!isUsableRow(row) || row.authType === 'azure_devops_oauth') return;
     if (row.profile === 'azure_dev' || row.profile === 'azure_visualstudio') return;
     const url = parseHostUrl(row.baseUrl || row.customDomainHost);
+    // A wildcard host is never offered: the Allow button would ask for access to a whole domain.
+    if (url && url.hostname.includes('*')) return;
     if (url && (url.protocol === 'https:' || url.protocol === 'http:')) origins.add(url.origin.toLowerCase());
   });
   return [...origins];
@@ -298,8 +300,8 @@ export function serverRetryArguments({ forceRegenerate, isAutoTriggered, pending
  */
 export function isGitHostUnreachableText(text) {
   const msg = String(text || '');
-  return /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPROTO)\b/.test(msg)
-    || /getaddrinfo|socket hang up/i.test(msg)
+  return /\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPROTO|ECONNABORTED|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b/.test(msg)
+    || /getaddrinfo|socket hang up|fetch failed|timeout of \d+ ?ms exceeded/i.test(msg)
     || /self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate/i.test(msg)
     || /\b(DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)\b/.test(msg);
 }
