@@ -258,9 +258,24 @@ export function shouldRetryServerReviewWithExtensionToken({
   alreadyRetried,
   unreachable,
   authFailure,
+  addressProblem,
 }) {
-  return Boolean(serverUrlReview && hasExtensionPat && !alreadyRetried && (unreachable || authFailure));
+  return Boolean(serverUrlReview && hasExtensionPat && !alreadyRetried && (unreachable || authFailure || addressProblem));
 }
+
+/**
+ * True when ThinkReview cloud reached the server but found no Git API at the address saved
+ * in the portal: the address is the server alone, without its collection.
+ */
+export function isServerAddressProblemText(text) {
+  return /Failed to find api location for area/i.test(String(text || ''));
+}
+
+/** What to tell the user when the address saved in the portal has no Git API behind it. */
+export const SERVER_ADDRESS_PROBLEM_MESSAGE =
+  'ThinkReview could not find the Git API at the server address saved in the portal. '
+  + 'Open Integrations in the ThinkReview portal and save the address with its collection, '
+  + 'for example https://tfs.company.com/DefaultCollection.';
 
 /**
  * Arguments for the second run of a server review (the one that uses the extension token).

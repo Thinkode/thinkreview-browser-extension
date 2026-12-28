@@ -2707,7 +2707,8 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
         return;
       }
       if (azureServerUrlReview) {
-        const { isGitHostUnreachableText, serverErrorMessage, shouldRetryServerReviewWithExtensionToken, serverRetryArguments } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        const { isGitHostUnreachableText, isServerAddressProblemText, SERVER_ADDRESS_PROBLEM_MESSAGE, serverErrorMessage, shouldRetryServerReviewWithExtensionToken, serverRetryArguments } = await import(chrome.runtime.getURL('utils/integration-status.js'));
+        const serverAddressProblem = isServerAddressProblemText(gitAuthErrorText);
         // The portal connection came first and did not work from the cloud. A token saved in
         // the extension can still read the pull request from this browser, so use it now.
         if (shouldRetryServerReviewWithExtensionToken({
@@ -2716,11 +2717,12 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           alreadyRetried: serverExtensionTokenRetry,
           unreachable: isGitHostUnreachableText(gitAuthErrorText),
           authFailure: looksLikeAzureGitAuth,
+          addressProblem: serverAddressProblem,
         })) {
           dbgLog('Azure DevOps Server: cloud review failed, retrying with the extension token');
           trackAnalytics('azure_server_extension_token_fallback', {
             trigger: reviewTrigger,
-            reason: isGitHostUnreachableText(gitAuthErrorText) ? 'unreachable' : 'unauthorized'
+            reason: isGitHostUnreachableText(gitAuthErrorText) ? 'unreachable' : (serverAddressProblem ? 'address' : 'unauthorized')
           });
           retryServerReviewWithExtensionToken = true;
           serverRetryArgumentsFn = serverRetryArguments;
@@ -2739,6 +2741,16 @@ async function fetchAndDisplayCodeReview(forceRegenerate = false, isAutoTriggere
           throw new Error(
             'ThinkReview could not reach this Azure DevOps Server from the cloud. Save a Personal Access Token in the extension popup to review from your browser.'
           );
+        }
+        if (serverAddressProblem) {
+          dbgLog('The server address saved in the portal has no Git API behind it');
+          trackAnalytics('integration_required', {
+            context: 'code_review',
+            trigger: reviewTrigger,
+            platform: 'azure',
+            stage: 'server_address'
+          });
+          throw new Error(SERVER_ADDRESS_PROBLEM_MESSAGE);
         }
       }
       if (looksLikeAzureGitAuth && platformDetector && platformDetector.isOnAzureDevOpsPRPage()) {

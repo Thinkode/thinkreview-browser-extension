@@ -14,6 +14,7 @@ import {
   serverErrorMessage,
   shouldRetryServerReviewWithExtensionToken,
   serverRetryArguments,
+  isServerAddressProblemText,
 } from '../utils/integration-status.js';
 
 describe('cloudHostsFromIntegrations', () => {
@@ -346,5 +347,22 @@ describe('serverRetryArguments', () => {
   it('keeps a regeneration the first run already asked for', () => {
     expect(serverRetryArguments({ forceRegenerate: true, isAutoTriggered: false, pendingManualReview: { forceRegenerate: false } }))
       .toEqual({ forceRegenerate: true, isAutoTriggered: false });
+  });
+});
+
+describe('a server address without a Git API', () => {
+  const failure = 'HTTP error 500: {"status":"error","message":"Failed to find api location for area: git id: d43911ee-6958-46b0-a42b-8445b8a0d004","code":"INTERNAL_ERROR"}';
+
+  it('is recognised from the cloud error', () => {
+    expect(isServerAddressProblemText(failure)).toBe(true);
+    expect(isServerAddressProblemText('HTTP error 500: {"message":"connect ECONNREFUSED"}')).toBe(false);
+    expect(isServerAddressProblemText('')).toBe(false);
+  });
+
+  it('is answered with the extension token when one is saved', () => {
+    const failed = { serverUrlReview: true, hasExtensionPat: true, alreadyRetried: false, unreachable: false, authFailure: false };
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true })).toBe(true);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true, hasExtensionPat: false })).toBe(false);
+    expect(shouldRetryServerReviewWithExtensionToken({ ...failed, addressProblem: true, alreadyRetried: true })).toBe(false);
   });
 });
