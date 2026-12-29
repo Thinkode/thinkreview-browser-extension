@@ -16,8 +16,6 @@
 
 [🌐 Website](https://thinkreview.dev) • [📦 Chrome Web Store](https://chromewebstore.google.com/detail/thinkreview-ai-code-revie/bpgkhgbchmlmpjjpmlaiejhnnbkdjdjn) • [🦊 Firefox Add-ons](https://addons.mozilla.org/firefox/addon/thinkreview-code-review/) • [🖥️ Ollama Setup](OLLAMA_SETUP.md) • [🌐 OpenRouter Setup](#openrouter) • [📖 Docs](#documentation) • [💬 Contact](https://thinkreview.dev/contact)
 
-<img src="media/hero-banner.png" alt="ThinkReview - AI Code Review" width="800">
-
 </div>
 
 ---

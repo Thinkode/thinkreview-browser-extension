@@ -4,7 +4,6 @@ This folder contains essential visual assets for ThinkReview documentation.
 
 ## Files
 
-- **hero-banner.png** - Main promotional banner for README
 - **demo-ai-code-review.gif** - Demonstration of AI code review generation
 - **demo-azure-devops.gif** - Azure DevOps integration demo
 - **feature-language-selection.png** - Language selection feature
