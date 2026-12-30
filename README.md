@@ -16,6 +16,8 @@
 
 [🌐 Website](https://thinkreview.dev) • [📦 Chrome Web Store](https://chromewebstore.google.com/detail/thinkreview-ai-code-revie/bpgkhgbchmlmpjjpmlaiejhnnbkdjdjn) • [🦊 Firefox Add-ons](https://addons.mozilla.org/firefox/addon/thinkreview-code-review/) • [🖥️ Ollama Setup](OLLAMA_SETUP.md) • [🌐 OpenRouter Setup](#openrouter) • [📖 Docs](#documentation) • [💬 Contact](https://thinkreview.dev/contact)
 
+<img src="media/thinkreview-hero.png" alt="ThinkReview: AI code review without the bot comments, with the review sidebar showing two critical issues" width="800">
+
 </div>
 
 ---
